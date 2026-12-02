@@ -2,11 +2,11 @@
 
 早上有课堂汇报，结束后还要步行去咖啡馆。衣柜里有衬衫、牛仔裤和几双鞋，哪几件穿在一起，既适合今天的天气，也方便走路？WearWise 从你**已经拥有的衣物**中搭出一整套，告诉你为什么这样选。你可以只换一双鞋，也可以告诉它哪些偏好值得下次记住。
 
-[**▶ 观看四分钟产品 Demo**](https://dinggegu-dot.github.io/wearwise/demo/wearwise.mp4) · [打开网页版](https://dinggegu-dot.github.io/wearwise/) · [运行完整 AI 版](#在本机运行完整-ai-版)
+[**▶ 观看四分钟产品 Demo**](https://dinggegu-dot.github.io/wearwise/demo/wearwise.mp4) · [GitHub 上的 MP4 原件](public/demo/wearwise.mp4) · [演示资料](docs/demo/README.md) · [打开网页版](https://dinggegu-dot.github.io/wearwise/) · [运行完整 AI 版](#在本机运行完整-ai-版)
 
 [![播放 WearWise 产品演示，封面展示同一人在三种场合的穿搭](public/demo/cover.jpg)](https://dinggegu-dot.github.io/wearwise/demo/wearwise.mp4)
 
-视频使用正式 Chrome 录制，保留真实中文界面，配有英文旁白和同步字幕。完整 AI 流程来自第 12 轮验收版。在线网页版由 GitHub Pages 提供，可体验默认分支的静态版本；复现视频中的云端识别、白底处理和模型推荐，请使用下方的本地运行方式。[产品版本](https://github.com/dinggegu-dot/wearwise/tree/acf8459d965ae5843a379d942590a84ed523505c) · [下载 MP4](https://github.com/dinggegu-dot/wearwise/raw/refs/heads/main/public/demo/wearwise.mp4) · [英文字幕 SRT](public/demo/wearwise.en.srt)
+视频使用正式 Chrome 录制，保留真实中文界面，配有英文旁白和同步字幕。完整 AI 流程来自第 12 轮验收版。在线网页版由 GitHub Pages 提供，可体验默认分支的静态版本；复现视频中的云端识别、白底处理和模型推荐，请使用下方的本地运行方式。[产品版本](https://github.com/dinggegu-dot/wearwise/tree/acf8459d965ae5843a379d942590a84ed523505c) · [下载 MP4](https://github.com/dinggegu-dot/wearwise/raw/refs/heads/main/public/demo/wearwise.mp4) · [英文字幕 SRT](public/demo/wearwise.en.srt) · [英文旁白全文](docs/demo/narration.en.md)
 
 ## 跟着视频逛一遍
 
@@ -89,5 +89,6 @@ npm run dev
 - **数据保存。** 衣物、白底图、已保存的灵感、偏好和搭配结果存放在当前浏览器的 IndexedDB。清除站点数据会清空这个浏览器里的衣橱。衣物录入保存白底图和确认后的资料，灵感库保留用户选择保存的参考原图。
 - **外部服务。** 天气来自 Open-Meteo。云端识别、白底处理、灵感分析及模型推荐通过本机 Next.js 服务请求 OpenRouter；相关图片或推荐所需的衣物与条件会随请求发送，模型调用使用该账户额度。API Key 只在服务端配置。
 - **技术与验证。** 五个页面使用 Next.js、React 和 TypeScript，Dexie 管理本地数据。项目使用 Vitest 和 Playwright 验证数据规则及 Chrome 操作流程。[第 12 轮验收](https://github.com/dinggegu-dot/wearwise/blob/acf8459d965ae5843a379d942590a84ed523505c/docs/handoffs/ROUND-12.md) · [第 11 轮集成交接](https://github.com/dinggegu-dot/wearwise/blob/acf8459d965ae5843a379d942590a84ed523505c/docs/handoffs/ROUND-11.md)
+- **演示配套资料。** [成片分镜、演示衣橱与实录验证](docs/demo/README.md) · [按时间阅读英文旁白](docs/demo/narration.en.md) · [完整产品验收版](https://github.com/dinggegu-dot/wearwise/tree/acf8459d965ae5843a379d942590a84ed523505c)
 - **设计与团队。** [网页功能概述](docs/project/WEB-FUNCTION-OVERVIEW.md) · [推荐依据与记忆规则](docs/project/RECOMMENDATION-MEMORY-RULES.md) · [十二轮协作计划](https://github.com/dinggegu-dot/wearwise/issues/10) · [团队工作台](team/README.md) · [提交与合并指南](team/提交与合并指南.md)
 - **许可。** 项目尚未指定开源许可证；复用或分发请联系项目所有者。[第三方软件声明](THIRD_PARTY_NOTICES.md)
