@@ -1,78 +1,93 @@
-# WearWise · 智能衣橱
+# WearWise · AI 智能衣橱
 
-**开发接力从 [12 轮总计划 #10](https://github.com/dinggegu-dot/wearwise/issues/10) 开始。** 第 01 轮已交付。第 02 轮由 02 从 [候选分支](https://github.com/dinggegu-dot/wearwise/tree/codex/round-01-baseline) 开始，在自己的电脑完成安装、五页复验与签收。[01 → 02 交接](https://github.com/dinggegu-dot/wearwise/blob/40d68d94a790e757143739fc84b05477f44d90ff/docs/handoffs/ROUND-01.md)
+早上有课堂汇报，结束后还要步行去咖啡馆。衣柜里有衬衫、牛仔裤和几双鞋，哪几件穿在一起，既适合今天的天气，也方便走路？WearWise 从你**已经拥有的衣物**中搭出一整套，告诉你为什么这样选。你可以只换一双鞋，也可以告诉它哪些偏好值得下次记住。
 
-第 01 轮固定提交为 `40d68d94a790e757143739fc84b05477f44d90ff`。这一版本提供首页、我的衣橱、穿搭推荐三个可操作页面，以及穿搭灵感和我的偏好两个页面框架。GitHub Pages 提供静态版本。
+[**▶ 观看四分钟产品 Demo**](https://dinggegu-dot.github.io/wearwise/demo/wearwise.mp4) · [打开网页版](https://dinggegu-dot.github.io/wearwise/) · [运行完整 AI 版](#在本机运行完整-ai-版)
 
-## 团队和 AI 的共同材料
+[![播放 WearWise 产品演示，封面展示同一人在三种场合的穿搭](public/demo/cover.jpg)](https://dinggegu-dot.github.io/wearwise/demo/wearwise.mp4)
 
-[网页功能概述](https://github.com/dinggegu-dot/wearwise/blob/40d68d94a790e757143739fc84b05477f44d90ff/docs/project/WEB-FUNCTION-OVERVIEW.md) · [推荐依据与记忆规则](https://github.com/dinggegu-dot/wearwise/blob/40d68d94a790e757143739fc84b05477f44d90ff/docs/project/RECOMMENDATION-MEMORY-RULES.md) · [12 轮次排班](https://github.com/dinggegu-dot/wearwise/blob/40d68d94a790e757143739fc84b05477f44d90ff/docs/project/ROUND-SCHEDULE.md) · [UI 示例](https://github.com/dinggegu-dot/wearwise/blob/40d68d94a790e757143739fc84b05477f44d90ff/docs/project/UI-REFERENCE.md) · [交接模板](https://github.com/dinggegu-dot/wearwise/blob/40d68d94a790e757143739fc84b05477f44d90ff/docs/handoffs/ROUND-HANDOFF-TEMPLATE.md)
+视频使用正式 Chrome 录制，保留真实中文界面，配有英文旁白和同步字幕。完整 AI 流程来自第 12 轮验收版。在线网页版由 GitHub Pages 提供，可体验默认分支的静态版本；复现视频中的云端识别、白底处理和模型推荐，请使用下方的本地运行方式。[产品版本](https://github.com/dinggegu-dot/wearwise/tree/acf8459d965ae5843a379d942590a84ed523505c) · [下载 MP4](https://github.com/dinggegu-dot/wearwise/raw/refs/heads/main/public/demo/wearwise.mp4) · [英文字幕 SRT](public/demo/wearwise.en.srt)
 
-每位成员和自己的 AI 先读 [团队 AI 协作与交接指南](team/AI协作与交接指南.md)，再读共同材料与上一轮交接，以交接指定的固定 SHA 为基础。每轮负责人亲自复核可操作流程。只有点击「生成穿搭」并成功才开启新一轮，单次反馈在同一轮持续有效，首页与推荐页调整互相独立。
+## 跟着视频逛一遍
 
-| 岗位 | 负责轮次 | 任务卡 |
-| --- | --- | --- |
-| 01 主控与集成 | 01、11 | [#11](https://github.com/dinggegu-dot/wearwise/issues/11) |
-| 02 数据与我的偏好 | 02、07 | [#12](https://github.com/dinggegu-dot/wearwise/issues/12) |
-| 03 我的衣橱 | 05 | [#13](https://github.com/dinggegu-dot/wearwise/issues/13) |
-| 04 真实 AI 与穿搭灵感 | 03、06 | [#14](https://github.com/dinggegu-dot/wearwise/issues/14) |
-| 05 推荐规则与反馈 | 04、08 | [#15](https://github.com/dinggegu-dot/wearwise/issues/15) |
-| 06 首页与导航 | 09 | [#16](https://github.com/dinggegu-dot/wearwise/issues/16) |
-| 07 独立验收 | 10、12 | [#17](https://github.com/dinggegu-dot/wearwise/issues/17) |
+| 跳到 | 画面里可以看到什么 |
+| --- | --- |
+| [00:00](https://dinggegu-dot.github.io/wearwise/demo/wearwise.mp4#t=0) | 出门前的选择：课堂汇报之后，还要去和朋友喝咖啡。 |
+| [00:20](https://dinggegu-dot.github.io/wearwise/demo/wearwise.mp4#t=20) | 首页把深圳当天的天气、衣橱概况和今日穿搭放在一起。 |
+| [00:35](https://dinggegu-dot.github.io/wearwise/demo/wearwise.mp4#t=35) | 上传床上的毛衣照片，核对原图、白底图与识别标签，改名后存入衣橱。 |
+| [01:15](https://dinggegu-dot.github.io/wearwise/demo/wearwise.mp4#t=75) | 开启天气和长期记忆，选简约风、学习场景，生成完整平铺搭配并查看依据。 |
+| [02:25](https://dinggegu-dot.github.io/wearwise/demo/wearwise.mp4#t=145) | 白球鞋换成黑色乐福鞋，再换整套、填写反馈并按反馈调整。 |
+| [03:00](https://dinggegu-dot.github.io/wearwise/demo/wearwise.mp4#t=180) | 上传完整穿搭参考图，查看 AI 对配色与叠穿的分析，编辑后保存。 |
+| [03:30](https://dinggegu-dot.github.io/wearwise/demo/wearwise.mp4#t=210) | 回到“我的偏好”，查看手填偏好、从灵感中归纳的内容和带搭配快照的永久反馈。 |
+| [03:50](https://dinggegu-dot.github.io/wearwise/demo/wearwise.mp4#t=230) | 看这一天最终选中的三件衣物。 |
 
-提交时在 PR 写清负责轮次、基线、验证结果和未完成项。具备仓库写权限的团队成员可参与评审和验收，并在满足 main 保护和 CI 要求后合并 PR。第 10、12 轮的独立整体验收由 07 主责。
+## 从一件衣服到一整套穿搭
 
-[提交与查看 PR](https://github.com/dinggegu-dot/wearwise/pulls) · [团队提交总览 #20](https://github.com/dinggegu-dot/wearwise/issues/20) · [提交与合并指南](team/提交与合并指南.md)
+### 首页 · 今天可以怎么穿
 
-## 在线体验
+首页显示所选城市的天气、当前与体感温度、当天温度范围，以及衣橱总数和最近添加的衣物。点“生成今日穿搭”，即可结合当天的天气和长期偏好获得一套建议。首页与推荐页共用城市选择，各自保存搭配结果；在首页换一套，回来仍可继续调整推荐页的那一轮。
 
-[打开 WearWise](https://dinggegu-dot.github.io/wearwise/)
+### 我的衣橱 · 把实物变成可搭配的单品
 
-## 第 1 轮功能范围
+单件或批量上传照片后，先确认要处理的衣物。系统生成白底图，并建议名称、类别、颜色、版型、厚薄及风格等标签。保存前可以对照原图，修改识别结果。视频里的燕麦色毛衣就是这样加入的第 12 件衣物：系统识别出了圆领、米色和简约风，材质保留为“不确定”。
 
-- 示例衣橱含 8 件衣物。真实衣橱支持手动和本地照片录入、分类、编辑、换图与删除。数据保存在当前浏览器。
-- 首页和推荐页可查看天气，推荐页可生成规则搭配并保存反馈。
-- 穿搭灵感和我的偏好提供页面入口及框架，具体功能按后续轮次接入。
+衣橱按上衣、下装、外套、连衣裙和鞋履分类。已经入库的单品可以编辑或删除。比如外套送洗时，可以设置暂停推荐和恢复日期，让它继续留在衣橱里，同时从这几天的新推荐候选中移出。
 
-## 技术栈
+![真实上传界面中，床上的毛衣原照、白底结果及可编辑的识别属性并排显示](public/demo/wardrobe-upload.jpg)
 
-Next.js App Router、React、TypeScript、Tailwind CSS、Lucide、Dexie、Zod、Vitest 和 Playwright。
+### 穿搭推荐 · 看见整套，也知道为什么
 
-## 团队协作
+每轮可以独立设置四项条件，点击“生成穿搭”后一起生效。
 
-七位成员通过 [新版团队工作台](team/README.md) 查看共同资料，并在上面的任务卡记录接力结果。
+| 条件 | WearWise 如何使用 |
+| --- | --- |
+| 长期记忆与偏好 | 读取你明确写下的要求、保存灵感后归纳出的喜好，以及选择永久保留的反馈。 |
+| 天气 | 使用所选城市当天的天气。首页与推荐页支持深圳、广州、上海、北京、成都和杭州。 |
+| 本次喜好 | 可以手选风格、补充文字，也可以上传参考图随本轮推荐一起使用。视频中选了“简约风”。 |
+| 本次场景 | 可选学习、上班、约会、朋友聚会、运动健身或户外，也能补充“课堂汇报，结束后步行去咖啡馆”这样的具体安排。 |
 
-## 本地开发
+这次实录中，WearWise 从衣橱里选出**白色棉质衬衫、浅灰色直筒休闲裤和低帮小白鞋**。平铺图下方列出同一套衣物的照片、名称、搭配理由和实际生成依据。若可用衣物不足，页面会提示需要补充或恢复的类别。
 
-复验五页候选时，按 [01 → 02 交接](https://github.com/dinggegu-dot/wearwise/blob/40d68d94a790e757143739fc84b05477f44d90ff/docs/handoffs/ROUND-01.md) 克隆候选分支。以下命令同样适用于本仓库当前分支。
+![推荐结果由衣橱中的白衬衫、浅灰裤和白球鞋组成，左侧显示深圳天气和已启用的条件](public/demo/outfit.jpg)
 
-需要 Node.js 22.12 或更高版本。
+**调整与反馈。** 点某一件的“换掉这件”，会保留其余单品。实录中，白球鞋换成了黑色乐福鞋，衬衫和裤子都留在原位。点“换一套”则重新寻找组合，这次得到米白 T 恤、浅蓝牛仔裤和小白鞋。你可以为当前搭配选“喜欢”或“不喜欢”，并写下具体原因。
+
+- **仅本轮适用**适合“今天想穿方便走路的鞋”。一次反馈会沿用到本轮后续调整，下一次点击“生成穿搭”并成功后结束。
+- **永久适用**适合“我平时就喜欢舒适、便于步行的搭配”。保存后可立即根据反馈换一套，也可保留眼前的结果。下次开启长期记忆时，这条反馈仍可参与推荐。
+
+### 穿搭灵感 · 留下参考图里真正喜欢的部分
+
+上传街拍、穿搭截图或过去的全身照，AI 会给出名称、配色、风格、版型、层次和场景等分析。你可以修改文字、增删标签，再把它存入灵感库。视频里的咖啡馆照片包含风衣、针织衫、长裤和皮鞋，用户留下的喜好只有“温润的中性色”和“轻松的叠穿”。参考图保存在灵感库，实际生成搭配时仍从自己的衣橱选衣。
+
+![穿搭灵感页面展示咖啡馆全身参考图，以及 AI 返回的配色、层次与场景分析](public/demo/inspiration.jpg)
+
+### 我的偏好 · 管理下次还想用的记忆
+
+这里可以看到一条喜好的来历。**明确偏好**来自主动填写，例如“喜欢直筒裤”；**灵感归纳**来自已确认的灵感分析；**永久反馈**保留对某一整套的评价、原因和当时的搭配快照。三类记录都可以查看、修改或删除。推荐页的长期记忆开关决定新一轮是否读取这些记录。
+
+## 在本机运行完整 AI 版
+
+需要 Node.js **22.12 或更高版本**、npm，以及能够调用所选模型的 OpenRouter API Key。以下命令检出视频对应的产品分支。
 
 ```bash
+git clone --branch codex/round-12-acceptance --single-branch https://github.com/dinggegu-dot/wearwise.git
+cd wearwise
 npm ci --legacy-peer-deps
+cp .env.example .env.local
+```
+
+在本机 `.env.local` 填写 `OPENROUTER_API_KEY`。模板中的 `AI_MODEL` 用于视觉识别与推荐，`OPENROUTER_BACKGROUND_MODEL` 用于白底图片编辑。然后启动网站：
+
+```bash
 npm run dev
 ```
 
-在浏览器访问 http://127.0.0.1:3000 。当前 npm 依赖树需要 `--legacy-peer-deps`；安装后应执行构建和测试，不能仅凭该选项认定依赖完全兼容。
+打开 [本机 WearWise](http://127.0.0.1:3000)，使用“真实衣橱”。准备至少一件上衣、一条下装和一双鞋来走通第一次推荐；再加入第二双鞋，就可以验证指定替换时其他衣物是否保留。[录制版本的配置模板](https://github.com/dinggegu-dot/wearwise/blob/acf8459d965ae5843a379d942590a84ed523505c/.env.example) · [独立验收记录](https://github.com/dinggegu-dot/wearwise/blob/acf8459d965ae5843a379d942590a84ed523505c/docs/handoffs/ROUND-12.md)
 
-```bash
-npm run typecheck
-npm run build
-npm run test:e2e
-```
+## 数据、服务与项目资料
 
-端到端测试要求本机安装正式 Google Chrome，并先完成构建。
-
-## 项目结构
-
-- `src/app`：页面和 API 路由。
-- `src/shared`：共享 UI、样式及基础设施。
-- `src/modules`：后续衣橱、识别、天气、推荐和反馈模块。
-- `src/composition`：模块装配入口。
-- `e2e`：基础 Chrome 端到端检查。
-
-GitHub Pages 发布静态页面。真实图片识别需要服务端配置，当前默认关闭。
-
-## 许可
-
-暂未指定开源许可证；如需复用或分发，请联系项目所有者。
+- **数据保存。** 衣物、白底图、已保存的灵感、偏好和搭配结果存放在当前浏览器的 IndexedDB。清除站点数据会清空这个浏览器里的衣橱。衣物录入保存白底图和确认后的资料，灵感库保留用户选择保存的参考原图。
+- **外部服务。** 天气来自 Open-Meteo。云端识别、白底处理、灵感分析及模型推荐通过本机 Next.js 服务请求 OpenRouter；相关图片或推荐所需的衣物与条件会随请求发送，模型调用使用该账户额度。API Key 只在服务端配置。
+- **技术与验证。** 五个页面使用 Next.js、React 和 TypeScript，Dexie 管理本地数据。项目使用 Vitest 和 Playwright 验证数据规则及 Chrome 操作流程。[第 12 轮验收](https://github.com/dinggegu-dot/wearwise/blob/acf8459d965ae5843a379d942590a84ed523505c/docs/handoffs/ROUND-12.md) · [第 11 轮集成交接](https://github.com/dinggegu-dot/wearwise/blob/acf8459d965ae5843a379d942590a84ed523505c/docs/handoffs/ROUND-11.md)
+- **设计与团队。** [网页功能概述](docs/project/WEB-FUNCTION-OVERVIEW.md) · [推荐依据与记忆规则](docs/project/RECOMMENDATION-MEMORY-RULES.md) · [十二轮协作计划](https://github.com/dinggegu-dot/wearwise/issues/10) · [团队工作台](team/README.md) · [提交与合并指南](team/提交与合并指南.md)
+- **许可。** 项目尚未指定开源许可证；复用或分发请联系项目所有者。[第三方软件声明](THIRD_PARTY_NOTICES.md)

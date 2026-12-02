@@ -1,0 +1,298 @@
+1
+00:00:00,400 --> 00:00:01,550
+It's eight fifteen.
+
+2
+00:00:01,855 --> 00:00:03,930
+I've got a class presentation this morning
+
+3
+00:00:03,945 --> 00:00:06,080
+and coffee with a friend right after.
+
+4
+00:00:06,505 --> 00:00:07,910
+My closet is full,
+
+5
+00:00:07,985 --> 00:00:11,210
+and somehow I'm still staring
+at the same three hangers.
+
+6
+00:00:11,505 --> 00:00:13,070
+This is WearWise.
+
+7
+00:00:13,315 --> 00:00:16,370
+Let's put together something
+I can actually wear today.
+
+8
+00:00:20,445 --> 00:00:22,550
+I start with the weather in my city.
+
+9
+00:00:22,955 --> 00:00:25,780
+Right beside it, I can
+see what's in my wardrobe
+
+10
+00:00:25,795 --> 00:00:27,760
+and a complete look for today.
+
+11
+00:00:28,185 --> 00:00:31,170
+That's handy when I only have
+a minute to get out the door.
+
+12
+00:00:35,400 --> 00:00:38,390
+There's one piece missing
+from my digital closet.
+
+13
+00:00:38,695 --> 00:00:41,860
+Here's my oatmeal sweater,
+photographed on the bed.
+
+14
+00:00:42,345 --> 00:00:45,930
+I choose the photo and show
+WearWise which garment to keep.
+
+15
+00:00:49,400 --> 00:00:52,720
+Now I can compare my photo
+with the sweater on white.
+
+16
+00:00:53,125 --> 00:00:57,010
+The background is gone,
+and the AI suggests a category,
+
+17
+00:00:57,145 --> 00:00:59,550
+a color, and tags for me to check.
+
+18
+00:01:01,425 --> 00:01:04,030
+I'll give it a name I'll
+recognize and save it.
+
+19
+00:01:04,425 --> 00:01:09,160
+Now it sits alongside my shirts,
+trousers, jackets, and shoes.
+
+20
+00:01:09,555 --> 00:01:12,830
+Those are the actual pieces
+WearWise has to work with.
+
+21
+00:01:15,400 --> 00:01:18,460
+For the presentation,
+I want a little more control.
+
+22
+00:01:18,845 --> 00:01:21,740
+I'll keep memory on because
+WearWise already knows
+
+23
+00:01:21,755 --> 00:01:24,800
+I like straight-leg
+trousers and muted colors.
+
+24
+00:01:25,145 --> 00:01:26,920
+I'll keep the weather on, too.
+
+25
+00:01:27,355 --> 00:01:29,880
+A good outfit still has to work outside.
+
+26
+00:01:31,400 --> 00:01:33,770
+Today's style is a separate choice.
+
+27
+00:01:34,105 --> 00:01:37,770
+I can add a reference photo
+here, or pick a style myself.
+
+28
+00:01:38,155 --> 00:01:41,390
+For this presentation,
+I'm going with minimalist.
+
+29
+00:01:41,665 --> 00:01:44,770
+That gives WearWise
+a direction just for today.
+
+30
+00:01:48,400 --> 00:01:51,430
+For the occasion, I'll choose
+study and add a detail:
+
+31
+00:01:51,695 --> 00:01:54,770
+I'm presenting in class,
+then walking to a café.
+
+32
+00:01:55,135 --> 00:01:57,210
+I'm ready to apply those choices.
+
+33
+00:01:57,465 --> 00:01:59,170
+Let's generate the outfit.
+
+34
+00:02:02,445 --> 00:02:03,960
+A white cotton shirt,
+
+35
+00:02:04,075 --> 00:02:07,620
+light gray straight-leg
+trousers, and white sneakers.
+
+36
+00:02:07,935 --> 00:02:09,990
+Here they are together in the flat lay.
+
+37
+00:02:10,325 --> 00:02:13,860
+The photos below match each
+piece to the one in my closet.
+
+38
+00:02:16,400 --> 00:02:18,300
+Soft colors work for class.
+
+39
+00:02:18,655 --> 00:02:21,130
+I see Shenzhen weather, my study plans,
+
+40
+00:02:21,155 --> 00:02:23,560
+today's style, and saved preferences.
+
+41
+00:02:25,400 --> 00:02:26,990
+Let's try different shoes.
+
+42
+00:02:27,285 --> 00:02:29,810
+The white sneakers become black loafers,
+
+43
+00:02:29,915 --> 00:02:32,140
+and my shirt and trousers stay put.
+
+44
+00:02:32,475 --> 00:02:35,230
+Now I'll ask for a whole new combination.
+
+45
+00:02:38,400 --> 00:02:41,170
+I can tell WearWise why a look works for me.
+
+46
+00:02:41,485 --> 00:02:44,640
+Feedback for this round
+lasts through these changes.
+
+47
+00:02:45,065 --> 00:02:46,830
+I'll save mine permanently,
+
+48
+00:02:46,925 --> 00:02:49,380
+because comfort matters to me every day.
+
+49
+00:02:51,445 --> 00:02:54,370
+I'll ask for another
+outfit using that feedback.
+
+50
+00:02:54,765 --> 00:02:58,860
+Here's the revised combination,
+still based on today's choices.
+
+51
+00:03:00,400 --> 00:03:03,560
+After class, I spot a look
+I'd like to remember.
+
+52
+00:03:03,955 --> 00:03:07,610
+In Inspiration, I upload
+the full outfit photo.
+
+53
+00:03:08,025 --> 00:03:11,370
+WearWise reads details like
+the colors and the styling,
+
+54
+00:03:11,385 --> 00:03:13,640
+and gives me a draft to work with.
+
+55
+00:03:14,400 --> 00:03:17,840
+What caught my eye was the soft
+palette and the layering.
+
+56
+00:03:18,255 --> 00:03:20,960
+I'll put that in my own
+words before I save it.
+
+57
+00:03:21,295 --> 00:03:23,850
+That way WearWise remembers what I liked,
+
+58
+00:03:23,985 --> 00:03:27,150
+without adding somebody
+else's clothes to my closet.
+
+59
+00:03:30,400 --> 00:03:34,370
+Back in My Preferences, I can
+see where each idea came from.
+
+60
+00:03:34,775 --> 00:03:36,620
+There's the preference I wrote myself,
+
+61
+00:03:36,635 --> 00:03:39,410
+the takeaway from my saved inspiration,
+
+62
+00:03:39,525 --> 00:03:42,390
+and the feedback attached
+to the outfit I rated.
+
+63
+00:03:42,945 --> 00:03:47,180
+Next time I switch memory on,
+WearWise can use all three.
+
+64
+00:03:50,400 --> 00:03:52,190
+My clothes, today's weather,
+
+65
+00:03:52,205 --> 00:03:54,270
+and a little memory of what works for me.
+
+66
+00:03:54,665 --> 00:03:58,410
+With WearWise, that's one less
+decision before I head out.
