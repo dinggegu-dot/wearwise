@@ -1,5 +1,9 @@
 // 改编自 Closet Kit 的浏览器 Canvas 图片处理；许可与来源见 THIRD_PARTY_NOTICES.md。
-export interface PreparedImage { blob: Blob; width: number; height: number; mime: 'image/jpeg' }
+
+// Coordinates are percentages of the orientation-corrected image.
+export type ImageCrop = { left: number; top: number; right: number; bottom: number };
+
+export interface PreparedImage { blob: Blob; width: number; height: number; mime: 'image/jpeg'; backgroundRemoval?: 'removed' | 'fallback' }
 const fail = () => { throw new Error('图片损坏或格式不受支持，请选择静态 JPEG、PNG 或 WebP 图片。'); };
 const stopped = (signal?: AbortSignal) => { if (signal?.aborted) throw new DOMException('已取消', 'AbortError'); };
 const ascii = (b: Uint8Array, start: number, n: number) => String.fromCharCode(...b.subarray(start, start + n));
@@ -46,7 +50,16 @@ export function inspectImage(bytes: Uint8Array): { type: string; width: number; 
   return { type, width, height };
 }
 
-export async function prepareImage(file: File, signal?: AbortSignal): Promise<PreparedImage> {
+async function jpegBlob(canvas: HTMLCanvasElement, signal?: AbortSignal): Promise<Blob> {
+  for (const quality of [0.85, 0.75, 0.65]) {
+    const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', quality)); stopped(signal);
+    if (!blob) throw new Error('图片转换失败，请重试。');
+    if (blob.size <= 4 * 1024 * 1024) return blob;
+  }
+  throw new Error('图片处理后仍然过大，请选择其他图片。');
+}
+
+export async function prepareImage(file: File, signal?: AbortSignal, onValidatedImage?: (image: PreparedImage) => void, onlineRemover?: (image: Blob, signal?: AbortSignal) => Promise<Blob>, crop?: ImageCrop): Promise<PreparedImage> {
   stopped(signal);
   if (!file.size || file.size > 10 * 1024 * 1024) throw new Error('图片大小须在 10 MB 以内。');
   const metadata = inspectImage(new Uint8Array(await file.arrayBuffer())); stopped(signal);
@@ -59,17 +72,55 @@ export async function prepareImage(file: File, signal?: AbortSignal): Promise<Pr
       const img = new Image(); img.onload = () => resolve(img); img.onerror = () => reject(new Error('图片无法解码。')); img.src = src;
     });
     stopped(signal);
-    const ratio = Math.min(1, 1600 / Math.max(image.naturalWidth, image.naturalHeight));
-    const width = Math.max(1, Math.round(image.naturalWidth * ratio));
-    const height = Math.max(1, Math.round(image.naturalHeight * ratio));
+    const { left, top, right, bottom } = crop ?? { left: 0, top: 0, right: 100, bottom: 100 };
+    if (![left, top, right, bottom].every(value => Number.isFinite(value) && value >= 0 && value <= 100) ||
+        right - left < 5 || bottom - top < 5) {
+      throw new Error('请框选一件完整衣物，框选范围太小。');
+    }
+    const x = image.naturalWidth * left / 100;
+    const y = image.naturalHeight * top / 100;
+    const sourceWidth = image.naturalWidth * (right - left) / 100;
+    const sourceHeight = image.naturalHeight * (bottom - top) / 100;
+    const ratio = Math.min(1, 1600 / Math.max(sourceWidth, sourceHeight));
+    const width = Math.max(1, Math.round(sourceWidth * ratio));
+    const height = Math.max(1, Math.round(sourceHeight * ratio));
     const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height;
     const ctx = canvas.getContext('2d'); if (!ctx) throw new Error('图片处理不可用。');
-    ctx.fillStyle = '#f5f0e8'; ctx.fillRect(0, 0, width, height); ctx.drawImage(image, 0, 0, width, height);
-    for (const quality of [0.85, 0.75, 0.65]) {
-      const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', quality)); stopped(signal);
-      if (!blob) throw new Error('图片转换失败，请重试。');
-      if (blob.size <= 4 * 1024 * 1024) return { blob, width, height, mime: 'image/jpeg' };
+    ctx.drawImage(image, x, y, sourceWidth, sourceHeight, 0, 0, width, height);
+    // Both operations get the same decoded, orientation-corrected selection.
+    const validated = await jpegBlob(canvas, signal);
+    if (onValidatedImage) onValidatedImage({ blob: validated, width, height, mime: 'image/jpeg' });
+    if (onlineRemover) {
+      const edited = await onlineRemover(validated, signal);
+      stopped(signal);
+      const editedUrl = URL.createObjectURL(edited);
+      try {
+        const output = await new Promise<HTMLImageElement>((resolve, reject) => {
+          const img = new Image(); img.onload = () => resolve(img); img.onerror = () => reject(new Error('在线白底结果无法解码。')); img.src = editedUrl;
+        });
+        stopped(signal);
+        ctx.clearRect(0, 0, width, height);
+        ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, width, height);
+        // Image models may choose a standard output ratio. Fit without stretching the garment.
+        const scale = Math.min(width / output.naturalWidth, height / output.naturalHeight);
+        const fittedWidth = Math.round(output.naturalWidth * scale);
+        const fittedHeight = Math.round(output.naturalHeight * scale);
+        ctx.drawImage(output, Math.round((width - fittedWidth) / 2), Math.round((height - fittedHeight) / 2), fittedWidth, fittedHeight);
+        return { blob: await jpegBlob(canvas, signal), width, height, mime: 'image/jpeg', backgroundRemoval: 'removed' };
+      } finally { URL.revokeObjectURL(editedUrl); }
     }
-    throw new Error('图片处理后仍然过大，请选择其他图片。');
+    let backgroundRemoval: PreparedImage['backgroundRemoval'] = 'fallback';
+    try {
+      const { removeBiRefNetBackground } = await import('./birefnet-background-remover');
+      const cutout = await removeBiRefNetBackground(canvas, width, height, signal);
+      stopped(signal);
+      ctx.clearRect(0, 0, width, height); ctx.drawImage(cutout.canvas, 0, 0);
+      backgroundRemoval = 'removed';
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') throw error;
+      // Keep the established image preparation path usable when the local model or GPU is unavailable.
+      ctx.fillStyle = '#f5f0e8'; ctx.fillRect(0, 0, width, height); ctx.drawImage(image, x, y, sourceWidth, sourceHeight, 0, 0, width, height);
+    }
+    return { blob: await jpegBlob(canvas, signal), width, height, mime: 'image/jpeg', backgroundRemoval };
   } finally { URL.revokeObjectURL(src); }
 }
