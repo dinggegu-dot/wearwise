@@ -2,11 +2,11 @@
 
 早上有课堂汇报，结束后还要步行去咖啡馆。衣柜里有衬衫、牛仔裤和几双鞋，哪几件穿在一起，既适合今天的天气，也方便走路？WearWise 从你**已经拥有的衣物**中搭出一整套，告诉你为什么这样选。你可以只换一双鞋，也可以告诉它哪些偏好值得下次记住。
 
-[**▶ 观看四分钟产品 Demo**](https://dinggegu-dot.github.io/wearwise/demo/wearwise.mp4) · [GitHub 上的 MP4 原件](public/demo/wearwise.mp4) · [演示资料](docs/demo/README.md) · [打开网页版](https://dinggegu-dot.github.io/wearwise/) · [运行完整 AI 版](#在本机运行完整-ai-版)
+[**🌐 打开免 Key 在线完整体验版**](https://dinggegu-dot.github.io/wearwise/) · [**▶ 观看四分钟实机 Demo**](https://dinggegu-dot.github.io/wearwise/demo/wearwise.mp4) · [GitHub 上的 MP4 原件](public/demo/wearwise.mp4) · [演示资料](docs/demo/README.md) · [在本机运行完整 AI 版](#在本机运行完整-ai-版)
 
 [![播放 WearWise 产品演示，封面展示同一人在三种场合的穿搭](public/demo/cover.jpg)](https://dinggegu-dot.github.io/wearwise/demo/wearwise.mp4)
 
-视频使用正式 Chrome 录制，保留真实中文界面，配有英文旁白和同步字幕。完整 AI 流程来自第 12 轮验收版。在线网页版由 GitHub Pages 提供，可体验默认分支的静态版本；复现视频中的云端识别、白底处理和模型推荐，请使用下方的本地运行方式。[产品版本](https://github.com/dinggegu-dot/wearwise/tree/acf8459d965ae5843a379d942590a84ed523505c) · [下载 MP4](https://github.com/dinggegu-dot/wearwise/raw/refs/heads/main/public/demo/wearwise.mp4) · [英文字幕 SRT](public/demo/wearwise.en.srt) · [英文旁白全文](docs/demo/narration.en.md)
+**零门槛在线体验**：点击上方 [在线完整体验版](https://dinggegu-dot.github.io/wearwise/) 即可免 Key 直接体验全部五个页面（首访自动载入 **12 件实拍白底胶囊衣橱**、预置首页今日穿搭、真实穿搭灵感与三源长期审美记忆；支持一键试玩 3 张真实生活原照「白底抠图对照 + AI 结构化判断说明」、3 组典型场景一键搭配、单件冻结替换、单轮/永久反馈状态机、浏览器端 BiRefNet 实时白底抠图，并支持按需填入你自己的 OpenRouter API Key 直连云端大模型，仅暂存当前标签页 `sessionStorage`）。视频使用正式 Chrome 录制完整云端 AI 流程，保留真实中文界面并配有英文旁白和同步字幕。[下载 MP4](https://github.com/dinggegu-dot/wearwise/raw/refs/heads/main/public/demo/wearwise.mp4) · [英文字幕 SRT](public/demo/wearwise.en.srt) · [英文旁白全文](docs/demo/narration.en.md)
 
 ## 跟着视频逛一遍
 
@@ -67,10 +67,10 @@
 
 ## 在本机运行完整 AI 版
 
-需要 Node.js **22.12 或更高版本**、npm，以及能够调用所选模型的 OpenRouter API Key。以下命令检出视频对应的产品分支。
+需要 Node.js **22.12 或更高版本**、npm，以及能够调用所选模型的 OpenRouter API Key。当前 `main` 分支已合入第 12 轮完整产品代码：
 
 ```bash
-git clone --branch codex/round-12-acceptance --single-branch https://github.com/dinggegu-dot/wearwise.git
+git clone https://github.com/dinggegu-dot/wearwise.git
 cd wearwise
 npm ci --legacy-peer-deps
 cp .env.example .env.local
