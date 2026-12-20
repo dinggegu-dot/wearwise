@@ -179,7 +179,7 @@ test('查看详情、替换照片及首页数量随添加删除变化',async({pa
   await expect(page.getByAltText('照片预览')).toBeVisible({timeout:90000});await confirm(page);
   await expect(page.getByRole('dialog')).toHaveCount(0);await page.reload();
   card=page.locator('article').filter({hasText:'可换照片'});await card.getByText('查看详情').click();await expect(page.getByRole('dialog').getByText('亚麻',{exact:true})).toBeVisible();const image=page.getByRole('dialog').locator('img');await expect(image).toBeVisible();
-  const pixel=await image.evaluate((img:HTMLImageElement)=>{const canvas=document.createElement('canvas');canvas.width=1;canvas.height=1;const context=canvas.getContext('2d')!;context.drawImage(img,0,0,1,1);return [...context.getImageData(0,0,1,1).data];});
+  const pixel=await image.evaluate((img:HTMLImageElement)=>{const canvas=document.createElement('canvas');canvas.width=1;canvas.height=1;const context=canvas.getContext('2d')!;context.drawImage(img,0,0);return [...context.getImageData(0,0,1,1).data];});
   expect(pixel[0]).toBeGreaterThan(248);expect(pixel[1]).toBeGreaterThan(248);expect(pixel[2]).toBeGreaterThan(248);
   await page.getByRole('button',{name:'关闭弹窗'}).click();
   await page.getByRole('link',{name:'首页',exact:true}).click();await expect(page.getByText('1 件衣物', { exact: true })).toBeVisible();
