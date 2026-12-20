@@ -1,13 +1,13 @@
 import 'fake-indexeddb/auto';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WearWiseDatabase, DexieDemoStore, DexieRecommendationStore } from '@/shared/infrastructure/database';
-import { DemoService } from '@/modules/demo';
+import { DemoService, createDemoFile, findDemoRawSample, findDemoInspiration, DEMO_RAW_GARMENT_SAMPLES, DEMO_INSPIRATION_SAMPLES } from '@/modules/demo';
 import { RecommendationService } from '@/modules/recommendation/service';
 import { RuleRecommendationEngine } from '@/modules/recommendation';
 import { ExampleWeatherProvider } from '@/modules/weather';
 const opened: WearWiseDatabase[]=[];
 function setup() {const db=new WearWiseDatabase(`wearwise-test-demo-${crypto.randomUUID()}`);opened.push(db);return {db,demo:new DemoService(new DexieDemoStore(db))};}
-afterEach(async()=>{for(const db of opened.splice(0))await db.delete();});
+afterEach(async()=>{vi.unstubAllGlobals();for(const db of opened.splice(0))await db.delete();});
 describe('示例数据库',()=>{
  it('并发初始化一次写入十二件实拍衣物与完整三源记忆，重置递增版本并拒绝旧快照',async()=>{
   const {db,demo}=setup(); await Promise.all([demo.seed(),demo.seed()]);
@@ -45,4 +45,41 @@ describe('示例数据库',()=>{
   expect((await db.meta.get('demoSeedVersion'))?.value).toBe(2);
  });
  it('禁止在真实库调用重置',async()=>{const db=new WearWiseDatabase(`wearwise-test-real-${crypto.randomUUID()}`);opened.push(db);await expect(new DemoService(new DexieDemoStore(db)).seed(true)).rejects.toThrow('仅可初始化示例衣橱');});
+});
+
+describe('示例素材恢复', () => {
+  it.each([1, 13])('首次失败 %i 张时，重试只修复内置线稿', async failures => {
+    const { db, demo } = setup();
+    let remaining = failures;
+    vi.stubGlobal('window', {});
+    vi.stubGlobal('fetch', async () => remaining-- > 0 ? new Response('<html>error</html>')
+      : new Response(new Blob(['demo'], { type: 'image/jpeg' })));
+    await demo.seed();
+    const old = await db.media.toArray();
+    expect(old.filter(m => m.blob.type === 'image/svg+xml')).toHaveLength(failures);
+    const [edited, replaced, extra] = await db.garments.toArray();
+    await db.garments.update(edited.id, { name: '用户修改', revision: 2 });
+    await db.media.put({ id: replaced.imageId, blob: new Blob(['user'], { type: 'image/jpeg' }) });
+    await db.garments.add({ ...extra, id: 'new', name: '新增', imageId: 'new-image' });
+    await db.media.add({ id: 'new-image', blob: new Blob(['extra'], { type: 'image/png' }) });
+    const before = await Promise.all([db.garments.toArray(), db.preferences.toArray(), db.results.toArray(), db.inspirations.toArray()]);
+    await demo.seed();
+    expect(await Promise.all([db.garments.toArray(), db.preferences.toArray(), db.results.toArray(), db.inspirations.toArray()])).toEqual(before);
+    for (const { id, blob } of old) {
+      const saved = (await db.media.get(id))!.blob;
+      if (id === edited.imageId) expect(await saved.text()).toEqual(await blob.text());
+      else if (id === replaced.imageId) expect(await saved.text()).toBe('user');
+      else expect(saved.type).toBe('image/jpeg');
+    }
+    expect(await (await db.media.get('new-image'))!.blob.text()).toBe('extra');
+  });
+
+  it('同名外部文件不触发预设', () => {
+    const raw = DEMO_RAW_GARMENT_SAMPLES[0], inspiration = DEMO_INSPIRATION_SAMPLES[0];
+    const blob = new Blob(['image'], { type: 'image/jpeg' });
+    expect(findDemoRawSample(createDemoFile(raw, blob))).toBe(raw);
+    expect(findDemoInspiration(createDemoFile(inspiration, blob))).toBe(inspiration);
+    expect(findDemoRawSample(new File([blob], raw.filename))).toBeUndefined();
+    expect(findDemoInspiration(new File([blob], inspiration.filename))).toBeUndefined();
+  });
 });

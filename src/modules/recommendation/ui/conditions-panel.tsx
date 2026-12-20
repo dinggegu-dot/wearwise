@@ -258,6 +258,9 @@ export function ConditionsPanel({
             参考图片（最多 6 张）
           </div>
 
+          {process.env.NEXT_PUBLIC_RUNTIME_TARGET === 'pages' && (
+            <small>仅在本机提取参考图的平均色调。自带 Key 时会发送色调文字，不发送参考原图。</small>
+          )}
           <div className="condition-references">
             {settings.preference.imageIds.map(id => (
               <ReferencePreview

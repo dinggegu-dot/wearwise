@@ -15,7 +15,7 @@ export function demoAssetUrl(subpath: string) {
 }
 
 /**
- * 极简线稿占位图：仅用于用户手动添加且未上传照片时的兜底展示，不再用于示例衣橱。
+ * 极简线稿占位图：用于手动添加的衣物或暂时加载失败的示例素材。
  */
 export function illustration(category: string, color: string) {
   const fill: Record<string, string> = {
@@ -307,9 +307,23 @@ export const DEMO_RAW_GARMENT_SAMPLES: readonly DemoRawGarmentSample[] = [
   }
 ];
 
-export function findDemoRawSample(filename: string): DemoRawGarmentSample | undefined {
-  const lower = filename.toLowerCase();
-  return DEMO_RAW_GARMENT_SAMPLES.find(item => lower.includes(item.filename.toLowerCase()));
+// 只有从内置示例按钮取回的文件使用预设，同名上传仍走普通图片流程。
+const demoFiles = new WeakMap<Blob, DemoRawGarmentSample | DemoInspirationSample>();
+
+export function createDemoFile(sample: DemoRawGarmentSample | DemoInspirationSample, blob: Blob): File {
+  const file = new File([blob], sample.filename, { type: blob.type || 'image/jpeg' });
+  demoFiles.set(file, sample);
+  return file;
+}
+
+export function findDemoRawSample(file: File) {
+  const sample = demoFiles.get(file);
+  return sample && 'candidate' in sample ? sample : undefined;
+}
+
+export function findDemoInspiration(file: Blob) {
+  const sample = demoFiles.get(file);
+  return sample && 'preset' in sample ? sample : undefined;
 }
 
 export interface DemoInspirationSample {
@@ -387,7 +401,7 @@ export async function loadDemoAssetBlob(relativePath: string, fallbackCategory =
       const response = await fetch(demoAssetUrl(relativePath));
       if (response.ok) {
         const blob = await response.blob();
-        if (blob.size > 0) return blob;
+        if (blob.size > 0 && blob.type === 'image/jpeg') return blob;
       }
     } catch {
       // 网络受限或测试拦截时回退至极简线稿，保证初始化不阻断。

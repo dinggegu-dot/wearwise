@@ -206,7 +206,7 @@ function scoreGarment(
   return score;
 }
 
-function enumerateValidOutfits(wardrobe: Garment[], needOuterwear: boolean, apparentTemp?: number): Garment[][] {
+function* enumerateValidOutfits(wardrobe: Garment[], needOuterwear: boolean, apparentTemp?: number): Generator<Garment[]> {
   const byCategory = (category: Category) => wardrobe.filter(item => item.category === category);
   const tops = byCategory('top');
   const bottoms = byCategory('bottom');
@@ -214,36 +214,21 @@ function enumerateValidOutfits(wardrobe: Garment[], needOuterwear: boolean, appa
   const shoes = byCategory('shoes');
   const outerwear = byCategory('outerwear');
 
-  const baseOutfits: Garment[][] = [];
+  const allowCoat = outerwear.length > 0 && (apparentTemp === undefined || apparentTemp < 24);
+  function* layers(base: Garment[]) {
+    if (!needOuterwear || !allowCoat) yield base;
+    if (allowCoat) {
+      for (const coat of outerwear) yield [...base, coat];
+    }
+  }
   for (const top of tops) {
     for (const bottom of bottoms) {
-      for (const shoe of shoes) {
-        baseOutfits.push([top, bottom, shoe]);
-      }
+      for (const shoe of shoes) yield* layers([top, bottom, shoe]);
     }
   }
   for (const dress of dresses) {
-    for (const shoe of shoes) {
-      baseOutfits.push([dress, shoe]);
-    }
+    for (const shoe of shoes) yield* layers([dress, shoe]);
   }
-
-  const all: Garment[][] = [];
-  const allowNoCoat = !needOuterwear || outerwear.length === 0;
-  const allowCoat = outerwear.length > 0 && (apparentTemp === undefined || apparentTemp < 24);
-
-  for (const base of baseOutfits) {
-    if (allowNoCoat) all.push(base);
-    if (allowCoat) {
-      for (const coat of outerwear) {
-        all.push([...base, coat]);
-      }
-    }
-  }
-
-  // 兜底：若温度偏高但用户仍期望更多备选，保证至少有基础组合。
-  if (all.length === 0) return baseOutfits;
-  return all;
 }
 
 function buildOutfitReason(
@@ -373,10 +358,6 @@ export function recommendLocally(input: AIRecommendationInput): AIRecommendation
 
   // 2. 新一轮生成 / 整套更换 / 反馈后更换
   const outfits = enumerateValidOutfits(wardrobe, warmth.needOuterwear, conditions.weather?.apparentTemperature);
-  if (outfits.length === 0) {
-    throw new Error('当前可用衣橱不足以组成完整搭配，需要上衣、下装和鞋，或连衣裙和鞋。');
-  }
-
   const currentKey =
     operation && (operation.kind === 'swap-outfit' || operation.kind === 'feedback-swap')
       ? normalizeSet(operation.currentGarmentIds)
@@ -385,38 +366,47 @@ export function recommendLocally(input: AIRecommendationInput): AIRecommendation
   const currentIdSet = new Set(operation?.currentGarmentIds ?? []);
   const latestFeedback = conditions.feedback?.[conditions.feedback.length - 1];
 
-  const ranked = outfits
-    .map(items => {
-      const key = normalizeSet(items.map(item => item.id));
-      const baseScore =
-        items.reduce((sum, item) => sum + scoreGarment(item, conditions, signals), 0) / items.length +
-        colorHarmonyScore(items);
+  // 单件分数与组合无关。逐个比较，只保留最佳候选，平分时沿用原有 ID 排序。
+  const scores = new Map(wardrobe.map(item => [item, scoreGarment(item, conditions, signals)]));
+  const wantsLayering = ['叠穿', '外套', '风衣', '西装', '夹克'].some(word => signals.positiveCombined.includes(word));
+  type Candidate = { items: Garment[]; key: string; score: number };
+  let best: Candidate | undefined;
+  let current: Candidate | undefined;
+  for (const items of outfits) {
+    const key = normalizeSet(items.map(item => item.id));
+    const baseScore =
+      items.reduce((sum, item) => sum + scores.get(item)!, 0) / items.length +
+      colorHarmonyScore(items);
 
-      // 温差与外套数量微调：非寒冷天气默认不强制套外套，除非用户明确提到叠穿/外套/风衣/西装/夹克。
-      const hasCoat = items.some(item => item.category === 'outerwear');
-      const wantsLayering = ['叠穿', '外套', '风衣', '西装', '夹克'].some(word => signals.positiveCombined.includes(word));
-      let coatBonus = 0;
-      if (warmth.needOuterwear) {
-        coatBonus = hasCoat ? 2.8 : -2.0;
-      } else if (wantsLayering) {
-        coatBonus = hasCoat ? 3.2 : -0.8;
-      } else if (conditions.weather && conditions.weather.apparentTemperature >= 21) {
-        coatBonus = hasCoat ? -2.2 : 0.8;
-      }
+    // 温差与外套数量微调：非寒冷天气默认不强制套外套，除非用户明确提到叠穿/外套/风衣/西装/夹克。
+    const hasCoat = items.some(item => item.category === 'outerwear');
+    let coatBonus = 0;
+    if (warmth.needOuterwear) {
+      coatBonus = hasCoat ? 2.8 : -2.0;
+    } else if (wantsLayering) {
+      coatBonus = hasCoat ? 3.2 : -0.8;
+    } else if (conditions.weather && conditions.weather.apparentTemperature >= 21) {
+      coatBonus = hasCoat ? -2.2 : 0.8;
+    }
 
-      // 换一套/反馈重搭时，鼓励与当前套有明显差异。
-      let diversityBonus = 0;
-      if (currentKey) {
-        const overlap = items.filter(item => currentIdSet.has(item.id)).length;
-        diversityBonus = -overlap * (latestFeedback?.choice === 'dislike' ? 1.8 : 0.9);
-      }
+    // 换一套/反馈重搭时，鼓励与当前套有明显差异。
+    let diversityBonus = 0;
+    if (currentKey) {
+      const overlap = items.filter(item => currentIdSet.has(item.id)).length;
+      diversityBonus = -overlap * (latestFeedback?.choice === 'dislike' ? 1.8 : 0.9);
+    }
 
-      return { items, key, score: baseScore + coatBonus + diversityBonus };
-    })
-    .sort((a, b) => b.score - a.score || a.key.localeCompare(b.key));
-
-  const chosen =
-    (currentKey ? ranked.find(entry => entry.key !== currentKey) : ranked[0]) ?? ranked[0];
+    const score = baseScore + coatBonus + diversityBonus;
+    if (key === currentKey) {
+      current = { items, key, score };
+    } else if (!best || score > best.score || (score === best.score && key.localeCompare(best.key) < 0)) {
+      best = { items, key, score };
+    }
+  }
+  const chosen = best ?? current;
+  if (!chosen) {
+    throw new Error('当前可用衣橱不足以组成完整搭配，需要上衣、下装和鞋，或连衣裙和鞋。');
+  }
 
   return {
     garmentIds: chosen.items.map(item => item.id),
