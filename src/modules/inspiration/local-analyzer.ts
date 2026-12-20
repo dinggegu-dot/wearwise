@@ -5,24 +5,11 @@
  * 名称、分类标签与可编辑中文分析（末尾给出明确的“我喜欢……”草稿，便于用户修改后自动沉淀至「我的偏好 → 灵感归纳」）。
  */
 import type { InspirationInput, InspirationTag } from '@/modules/inspiration';
+import { DEMO_INSPIRATION_SAMPLES, demoAssetUrl } from '@/modules/demo';
 
-export const SAMPLE_INSPIRATION_PATH =
-  process.env.NEXT_PUBLIC_RUNTIME_TARGET === 'pages'
-    ? '/wearwise/demo/inspiration.jpg'
-    : '/demo/inspiration.jpg';
+export const SAMPLE_INSPIRATION_PATH = demoAssetUrl(DEMO_INSPIRATION_SAMPLES[0].assetPath);
 
-export const SAMPLE_INSPIRATION_PRESET: InspirationInput = {
-  name: '暖中性色咖啡馆叠穿灵感',
-  tags: [
-    { text: '暖中性色', kind: 'color' },
-    { text: '简约风', kind: 'style' },
-    { text: '松弛直筒', kind: 'fit' },
-    { text: '内外叠穿', kind: 'layering' },
-    { text: '日常咖啡馆', kind: 'scene' }
-  ],
-  analysis:
-    '整体以卡其、燕麦与柔和浅灰构成温润的低饱和度中性色阶，长风衣与针织内搭拉开纵向层次，配利落长裤与平底鞋兼顾松弛感与质感。我喜欢温润的中性色。我喜欢轻松的叠穿。'
-};
+export const SAMPLE_INSPIRATION_PRESET: InspirationInput = DEMO_INSPIRATION_SAMPLES[0].preset;
 
 interface ColorProfile {
   paletteLabel: string;
@@ -111,6 +98,14 @@ export async function analyzeInspirationLocally(
 ): Promise<InspirationInput> {
   if (signal?.aborted) throw new DOMException('已取消', 'AbortError');
   const filename = file instanceof File ? file.name.toLowerCase() : '';
+  const matchedSample = DEMO_INSPIRATION_SAMPLES.find(sample => filename.includes(sample.filename.toLowerCase()));
+  if (matchedSample) {
+    return {
+      name: matchedSample.preset.name,
+      tags: matchedSample.preset.tags.map(t => ({ ...t })),
+      analysis: matchedSample.preset.analysis
+    };
+  }
   if (filename.includes('wearwise-sample-inspiration')) {
     return {
       name: SAMPLE_INSPIRATION_PRESET.name,

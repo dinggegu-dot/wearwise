@@ -38,9 +38,9 @@ function ImagePreview({ imageId, name, load }: { imageId: string; name: string; 
     });
   };
 
-  return <div style={{ position: 'relative', width: 110, height: 110 }} aria-busy={loading}>
-    {url && <img src={url} alt={name} width={110} height={110}
-      style={{ visibility: current.phase === 'ready' ? 'visible' : 'hidden', position: 'absolute', inset: 0 }}
+  return <div className="outfit-img-frame" aria-busy={loading}>
+    {url && <img src={url} alt={name} width={160} height={160}
+      className={current.phase === 'ready' ? 'outfit-img-loaded' : 'outfit-img-pending'}
       onLoad={() => finish('ready')} onError={() => finish('error')} />}
     {current.phase !== 'ready' && <div className="outfit-placeholder" role="status" style={{ padding: 6, gap: 4 }}>
       <span>{loading ? '图片加载中…' : current.phase === 'missing' ? '暂无图片' : '图片读取失败'}</span>

@@ -4,8 +4,9 @@ import { Image as ImageIcon, LoaderCircle, TriangleAlert, X } from 'lucide-react
 import { createServices } from '@/composition';
 import { useMode } from '@/composition/mode-provider';
 import type { Inspiration } from '@/modules/inspiration';
+import { DEMO_INSPIRATION_SAMPLES, demoAssetUrl, type DemoInspirationSample } from '@/modules/demo';
 import { summarizeInspirations } from '@/modules/inspiration/summaries';
-import { analyzeInspirationLocally, SAMPLE_INSPIRATION_PATH } from '@/modules/inspiration/local-analyzer';
+import { analyzeInspirationLocally } from '@/modules/inspiration/local-analyzer';
 import { callByokInspiration, getByokConfig } from '@/shared/infrastructure/byok-openrouter';
 
 const kinds = { color: '配色', style: '风格', fit: '版型', layering: '层次', scene: '场景' } as const;
@@ -65,8 +66,8 @@ export function InspirationPage() {
     if (!candidate) return;
     const current = ++sequence.current; controller.current?.abort(); const abort = new AbortController(); controller.current = abort; setStatus('analyzing'); setAnalyzed(false); setFailed(false); setError('');
     try {
-      if (staticPages) {
-        const byok = getByokConfig();
+      if (staticPages || mode === 'demo') {
+        const byok = staticPages ? getByokConfig() : null;
         const data = byok
           ? await callByokInspiration(candidate, byok, abort.signal)
           : await analyzeInspirationLocally(candidate, abort.signal);
@@ -79,13 +80,18 @@ export function InspirationPage() {
     catch (cause) { if (current === sequence.current && !abort.signal.aborted && active.current) { setFailed(true); setError(cause instanceof Error ? cause.message : 'AI分析失败。'); } }
     finally { if (current === sequence.current && active.current) setStatus('idle'); }
   };
-  const trySampleInspiration = async () => {
+  const trySampleInspiration = async (target?: DemoInspirationSample) => {
     setError('');
     try {
-      const response = await fetch(SAMPLE_INSPIRATION_PATH);
+      const existingNames = new Set(items.map(item => item.name));
+      const picked =
+        target ??
+        DEMO_INSPIRATION_SAMPLES.find(sample => !existingNames.has(sample.preset.name)) ??
+        DEMO_INSPIRATION_SAMPLES[1];
+      const response = await fetch(demoAssetUrl(picked.assetPath));
       if (!response.ok) throw new Error('示例灵感图片加载失败。');
       const blob = await response.blob();
-      const sampleFile = new File([blob], 'wearwise-sample-inspiration.jpg', { type: blob.type || 'image/jpeg' });
+      const sampleFile = new File([blob], picked.filename, { type: blob.type || 'image/jpeg' });
       choose(sampleFile);
     } catch (cause) {
       if (active.current) setError(cause instanceof Error ? cause.message : '示例灵感图片加载失败，请直接上传本地图片。');
@@ -103,8 +109,26 @@ export function InspirationPage() {
   const edit = async (item: Inspiration) => { const current = ++sequence.current; controller.current?.abort(); try { const blob = await services.inspiration.image(item.imageId); if (!blob) throw new Error('灵感图片不可用，请刷新后重试。'); if (current !== sequence.current || !active.current) return; setViewing(undefined); setEditing(item); setImageChanged(false); setFile(new File([blob], 'inspiration.jpg', { type: blob.type || 'image/jpeg' })); setName(item.name); setTags(item.tags); setAnalysis(item.analysis); setAnalyzed(true); setFailed(false); setOpen(true); } catch (cause) { if (active.current) setError(cause instanceof Error ? cause.message : '读取灵感失败。'); } };
   const remove = async (item: Inspiration) => { if (!window.confirm(`删除“${item.name}”？相关自动归纳将重新核对。`)) return; try { await services.inspiration.remove(item.id); } catch (cause) { if (active.current) setError(cause instanceof Error ? cause.message : '删除失败。'); return; } setViewing(undefined); try { await refresh(); } catch { if (active.current) setError('灵感已删除，但列表刷新失败。请刷新页面。'); } try { await reconcile(); } catch { if (active.current) setSummaryError('灵感已删除，但归纳未完全更新。请重试归纳。'); } };
   const addTag = () => { const text = newTag.trim(); if (!text || tags.length >= 30) return; setTags(current => [...current, { text, ...(newKind ? { kind: newKind } : {}) }]); setNewTag(''); setNewKind(''); };
+  const showSampleStrip = staticPages || mode === 'demo';
+  const availableSamples = DEMO_INSPIRATION_SAMPLES.filter(sample => !items.some(item => item.name === sample.preset.name));
   return <>
-    <div className="page-heading inspiration-page-heading"><div><span className="section-kicker">STYLE INSPIRATION</span><h1>穿搭灵感<span className="heading-dot">.</span></h1><p>收藏喜欢的穿搭，记录自己的灵感。</p></div><div className="inspiration-heading-actions">{staticPages && <button type="button" className="secondary-button" disabled={status === 'saving'} onClick={() => void trySampleInspiration()}>试玩示例灵感</button>}<label className="primary-link">＋ 上传灵感<input hidden disabled={status === 'saving'} type="file" accept="image/jpeg,image/png,image/webp" onChange={event => { choose(event.target.files?.[0]); event.target.value = ''; }} /></label></div></div>
+    <div className="page-heading inspiration-page-heading"><div><span className="section-kicker">STYLE INSPIRATION</span><h1>穿搭灵感<span className="heading-dot">.</span></h1><p>收藏喜欢的穿搭，记录自己的灵感。</p></div><div className="inspiration-heading-actions">{showSampleStrip && <button type="button" className="secondary-button" disabled={status === 'saving'} onClick={() => void trySampleInspiration()}>试玩示例灵感</button>}<label className="primary-link">＋ 上传灵感<input hidden disabled={status === 'saving'} type="file" accept="image/jpeg,image/png,image/webp" onChange={event => { choose(event.target.files?.[0]); event.target.value = ''; }} /></label></div></div>
+    {showSampleStrip && availableSamples.length > 0 && (
+      <section className="insp-sample-strip" aria-label="免备图试玩穿搭灵感分析">
+        <div>
+          <strong>实拍穿搭参考 · 一键试玩 AI 拆解与偏好沉淀</strong>
+          <p>点击任意全身实拍参考图，体验 AI 提取配色/风格/叠穿分析；保存后仅将你确认的偏好句自动归纳到「我的偏好」，不会把图中衣物加入衣橱。</p>
+        </div>
+        <div className="insp-sample-cards">
+          {availableSamples.map(sample => (
+            <button key={sample.id} type="button" className="insp-sample-btn" disabled={status === 'saving'} onClick={() => void trySampleInspiration(sample)}>
+              <img src={demoAssetUrl(sample.assetPath)} alt={sample.label} />
+              <span><b>{sample.label}</b><small>点击拆解分析</small></span>
+            </button>
+          ))}
+        </div>
+      </section>
+    )}
     {error && !open && <p role="alert" className="wardrobe-error">{error}</p>}
     {summaryError && <p role="alert" className="wardrobe-error">{summaryError} <button onClick={() => void reconcile().catch(() => setSummaryError('灵感归纳暂未更新，请重试。'))}>重试归纳</button></p>}
     {items.length === 0 && <div className="empty-state"><h2>还没有保存的穿搭灵感</h2><p>上传照片，检查 AI 分析后留作长期参考。</p></div>}

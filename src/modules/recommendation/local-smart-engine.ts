@@ -12,16 +12,16 @@ import type {
   AIRecommendationResult
 } from './ai-client';
 
-const NEUTRAL_COLORS = ['白', '奶白', '米', '浅米', '灰', '浅灰', '深灰', '黑', '卡其', '杏', '燕麦'];
-const WARM_COLORS = ['米', '浅米', '棕', '深棕', '卡其', '驼', '红', '酒红', '橘', '橙', '黄', '燕麦', '奶白'];
-const COOL_COLORS = ['蓝', '深蓝', '浅蓝', '绿', '浅绿', '橄榄', '灰', '紫', '青'];
+const NEUTRAL_COLORS = ['白', '纯白', '米白', '奶白', '米', '浅米', '灰', '浅灰', '深灰', '黑', '卡其', '杏', '燕麦', '藏青'];
+const WARM_COLORS = ['米', '浅米', '棕', '中棕', '深棕', '卡其', '驼', '红', '酒红', '橘', '橙', '黄', '燕麦', '奶白', '米白'];
+const COOL_COLORS = ['蓝', '中蓝', '深蓝', '浅蓝', '藏青', '绿', '浅绿', '橄榄', '灰', '深灰', '浅灰', '紫', '青'];
 
 const SCENE_KEYWORDS: Array<{ keywords: string[]; scenes: string[]; styles: string[]; categories?: Category[] }> = [
   { keywords: ['汇报', '课堂', '上课', '自习', '图书馆', '学习'], scenes: ['学习'], styles: ['简约风', '学院风'] },
-  { keywords: ['上班', '通勤', '面试', '会议', '办公', '正式'], scenes: ['上班'], styles: ['简约风', '优雅风', '学院风'] },
-  { keywords: ['约会', '晚餐', '看展', '咖啡', '下午茶'], scenes: ['约会', '朋友聚会'], styles: ['优雅风', '甜美风', '简约风', '复古风'] },
-  { keywords: ['聚会', '聚餐', '逛街', '朋友', '出行'], scenes: ['朋友聚会'], styles: ['简约风', '街头风', '复古风', '运动休闲风'] },
-  { keywords: ['运动', '健身', '跑步', '步行', '走路', '舒适'], scenes: ['运动健身', '户外'], styles: ['运动休闲风', '简约风', '街头风'] },
+  { keywords: ['上班', '通勤', '面试', '会议', '办公', '正式', '写字楼', '西装'], scenes: ['上班'], styles: ['优雅风', '简约风', '学院风'] },
+  { keywords: ['约会', '晚餐', '看展', '咖啡', '下午茶', '秋日', '散步'], scenes: ['约会', '朋友聚会'], styles: ['复古风', '简约风', '优雅风', '甜美风'] },
+  { keywords: ['聚会', '聚餐', '逛街', '朋友', '出行', '街区', '周末'], scenes: ['朋友聚会'], styles: ['简约风', '街头风', '复古风', '运动休闲风'] },
+  { keywords: ['运动', '健身', '跑步', '球场', '瑜伽'], scenes: ['运动健身', '户外'], styles: ['运动休闲风', '简约风', '街头风'] },
   { keywords: ['户外', '郊游', '露营', '徒步', '旅行'], scenes: ['户外'], styles: ['运动休闲风', '街头风', '复古风'] }
 ];
 
@@ -87,7 +87,7 @@ function extractTokens(text: string): string[] {
     .map(s => s.trim())
     .filter(s => s.length >= 2);
   const colors = [...NEUTRAL_COLORS, ...WARM_COLORS, ...COOL_COLORS].filter(word => cleaned.includes(word));
-  const extra = ['直筒', '宽松', '修身', '显瘦', '百搭', '简约', '舒适', '步行', '走路', '浅色', '深色', '叠穿', '正式', '休闲', '保暖', '透气', '轻便', '风衣', '针织', '衬衫', '牛仔', '西装', '连衣裙', '运动鞋', '乐福鞋', '小白鞋'].filter(
+  const extra = ['直筒', '宽松', '修身', '显瘦', '百搭', '简约', '舒适', '步行', '走路', '浅色', '深色', '叠穿', '正式', '休闲', '保暖', '透气', '轻便', '风衣', '针织', '毛衣', '衬衫', '牛仔', '西装', '西裤', '夹克', '连衣裙', '运动鞋', '乐福鞋', '小白鞋', '德比鞋', '暖中性', '低饱和'].filter(
     word => cleaned.includes(word)
   );
   return [...new Set([...pieces, ...colors, ...extra])];
@@ -287,8 +287,11 @@ function buildOutfitReason(
   }
 
   const tags: string[] = [];
-  if (signals.wantedScenes.size > 0) tags.push(`场景贴合${[...signals.wantedScenes].slice(0, 2).join('/')}`);
-  if (signals.wantedStyles.size > 0) tags.push(`呼应${[...signals.wantedStyles].slice(0, 2).join('/')}`);
+  const hasExplicitScene = typeof conditions.scene === 'string'
+    ? Boolean(conditions.scene.trim())
+    : Boolean(conditions.scene?.selected || conditions.scene?.custom?.trim());
+  if (hasExplicitScene && signals.wantedScenes.size > 0) tags.push(`场景贴合${[...signals.wantedScenes].slice(0, 2).join('/')}`);
+  if (conditions.preference && signals.wantedStyles.size > 0) tags.push(`呼应${[...signals.wantedStyles].slice(0, 2).join('/')}`);
   if (conditions.memory && conditions.memory.length > 0) tags.push('已参考你的长期偏好记忆');
   if (tags.length > 0) {
     parts.push(`${tags.join('，')}。`);
@@ -389,13 +392,14 @@ export function recommendLocally(input: AIRecommendationInput): AIRecommendation
         items.reduce((sum, item) => sum + scoreGarment(item, conditions, signals), 0) / items.length +
         colorHarmonyScore(items);
 
-      // 温差与外套数量微调：非寒冷天气默认不强制套外套，除非用户提到叠穿/外套/风衣。
+      // 温差与外套数量微调：非寒冷天气默认不强制套外套，除非用户明确提到叠穿/外套/风衣/西装/夹克。
       const hasCoat = items.some(item => item.category === 'outerwear');
+      const wantsLayering = ['叠穿', '外套', '风衣', '西装', '夹克'].some(word => signals.positiveCombined.includes(word));
       let coatBonus = 0;
       if (warmth.needOuterwear) {
         coatBonus = hasCoat ? 2.8 : -2.0;
-      } else if (signals.positiveCombined.includes('叠穿') || signals.positiveCombined.includes('外套') || signals.positiveCombined.includes('风衣')) {
-        coatBonus = hasCoat ? 2.0 : 0;
+      } else if (wantsLayering) {
+        coatBonus = hasCoat ? 3.2 : -0.8;
       } else if (conditions.weather && conditions.weather.apparentTemperature >= 21) {
         coatBonus = hasCoat ? -2.2 : 0.8;
       }

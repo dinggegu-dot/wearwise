@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { createServices, Mode } from '@/composition';
 import { illustration } from '@/composition';
+import { DEMO_RAW_GARMENT_SAMPLES, demoAssetUrl, findDemoRawSample, type DemoRawGarmentSample } from '@/modules/demo';
 import type { Category, Garment } from '..';
-import { prepareImage } from '@/modules/media/browser-image-processor';
+import { prepareImage, type PreparedImage } from '@/modules/media/browser-image-processor';
 import { removeBackgroundOnline } from '@/modules/media/openrouter-background-client';
 import { blankDraft, checkedDraft, draftFromGarment, type WardrobeDraft } from '../draft';
 import { UploadTasks } from '../upload-tasks';
@@ -11,13 +12,53 @@ import { UploadPanel } from './upload-panel';
 
 type Services = ReturnType<typeof createServices>;
 type EditorProps = { services: Services; mode: Mode; category: Category; item?: Garment; onClose: () => void; onSaved: (category?: Category) => Promise<void>; setLocked: (value: boolean) => void };
+const IS_STATIC_PAGES = process.env.NEXT_PUBLIC_RUNTIME_TARGET === 'pages';
+
+async function prepareDemoRawSample(
+  sample: DemoRawGarmentSample,
+  file: File,
+  signal: AbortSignal,
+  validated?: (image: PreparedImage) => void
+): Promise<PreparedImage> {
+  if (signal.aborted) throw new DOMException('已取消', 'AbortError');
+  const rawBlob = new Blob([await file.arrayBuffer()], { type: 'image/jpeg' });
+  if (validated) validated({ blob: rawBlob, width: 900, height: 1200, mime: 'image/jpeg' });
+  // 短暂展示「正在提取主体与生成白底图」过程，让访客看清前后变化。
+  await new Promise<void>((resolve, reject) => {
+    const timer = window.setTimeout(resolve, 360);
+    signal.addEventListener('abort', () => { window.clearTimeout(timer); reject(new DOMException('已取消', 'AbortError')); }, { once: true });
+  });
+  const response = await fetch(demoAssetUrl(sample.cutoutPath), { signal });
+  if (!response.ok) throw new Error('示例白底图加载失败，请重试。');
+  const cutoutBlob = await response.blob();
+  return { blob: cutoutBlob, width: 1200, height: 1200, mime: 'image/jpeg', backgroundRemoval: 'removed' };
+}
+
 function useQueue(services: Services, mode: Mode, item?: Garment) {
-  const online = mode === 'real' && process.env.NEXT_PUBLIC_RUNTIME_TARGET !== 'pages';
+  const online = mode === 'real' && !IS_STATIC_PAGES;
+  const allowDemoRaw = mode === 'demo' || IS_STATIC_PAGES;
   const [queue] = useState(() => new UploadTasks({
     requireTarget: online,
-    prepare: (file, signal, validated, crop) =>
-      prepareImage(file, signal, validated, online ? removeBackgroundOnline : undefined, crop),
-    recognize: online ? (blob, signal) => services.recognition.recognize(blob, signal) : undefined,
+    prepare: (file, signal, validated, crop) => {
+      const sample = allowDemoRaw ? findDemoRawSample(file.name) : undefined;
+      if (sample) return prepareDemoRawSample(sample, file, signal, validated);
+      return prepareImage(file, signal, validated, online ? removeBackgroundOnline : undefined, crop);
+    },
+    canRecognize: online
+      ? () => true
+      : allowDemoRaw
+        ? file => Boolean(findDemoRawSample(file.name))
+        : undefined,
+    recognize: online
+      ? (blob, signal) => services.recognition.recognize(blob, signal)
+      : allowDemoRaw
+        ? async (_blob, signal, file) => {
+            const sample = file ? findDemoRawSample(file.name) : undefined;
+            if (!sample) throw new Error('当前照片请手动确认标签信息。');
+            if (signal.aborted) throw new DOMException('已取消', 'AbortError');
+            return { candidateId: crypto.randomUUID(), ...sample.candidate };
+          }
+        : undefined,
     save: (draft, white, requestId) => item
       ? services.wardrobe.update(item.id, draft, item.revision, { id: requestId, blob: white })
       : services.wardrobe.add({ ...draft, sourceType: mode === 'demo' ? 'demo' : 'photo' }, white, requestId),
@@ -51,6 +92,23 @@ export function WardrobeEditor({ services, mode, category, item, onClose, onSave
       else { const id = queue.add([file], category)[0]; queue.seed(id, current, touched.current); }
     } catch (error) { setError(error instanceof Error ? error.message : '无法选择图片。'); }
   };
+  const [loadingSampleId, setLoadingSampleId] = useState<string>('');
+  const tryRawSample = async (sample: DemoRawGarmentSample) => {
+    if (busy || loadingSampleId) return;
+    setLoadingSampleId(sample.id); setError('');
+    try {
+      const response = await fetch(demoAssetUrl(sample.rawPath));
+      if (!response.ok) throw new Error('示例实拍照片加载失败，请重试。');
+      const blob = await response.blob();
+      const file = new File([blob], sample.filename, { type: 'image/jpeg' });
+      choose(file);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '示例实拍照片加载失败。');
+    } finally {
+      setLoadingSampleId('');
+    }
+  };
+  const showRawSamples = !item && (mode === 'demo' || IS_STATIC_PAGES);
   const save = async (event: React.FormEvent) => {
     event.preventDefault(); if (busyRef.current) return;
     busyRef.current = true; setBusy(true); setLocked(true); setError('');
@@ -76,6 +134,31 @@ export function WardrobeEditor({ services, mode, category, item, onClose, onSave
         </button>
         <input ref={photoInput} hidden aria-label="衣物照片（可选）" type="file" disabled={busy} accept="image/jpeg,image/png,image/webp"
           onChange={event => { choose(event.target.files?.[0]); event.target.value = ''; }}/>
+        {showRawSamples && (
+          <div className="raw-sample-strip" aria-label="试玩真实场景原照白底入库">
+            <div className="raw-sample-head">
+              <strong>免备图试玩 · 真实实拍原照 → 白底识别</strong>
+              <span>点击任意生活原照，立即对比白底抠图与 AI 结构化判断说明</span>
+            </div>
+            <div className="raw-sample-grid">
+              {DEMO_RAW_GARMENT_SAMPLES.map(sample => (
+                <button
+                  key={sample.id}
+                  type="button"
+                  className="raw-sample-card"
+                  disabled={busy || Boolean(loadingSampleId)}
+                  onClick={() => void tryRawSample(sample)}
+                >
+                  <img src={demoAssetUrl(sample.rawPath)} alt={sample.label} />
+                  <span>
+                    <b>{loadingSampleId === sample.id ? '载入中…' : sample.label}</b>
+                    <small>{sample.challenge}</small>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         <p className="muted upload-hint">{hint}</p>
         {mode === 'real' && process.env.NEXT_PUBLIC_RUNTIME_TARGET !== 'pages' && <p className="muted upload-hint">上传照片会通过 OpenRouter 进行云端白底与识别，通常每张涉及两次付费请求。</p>}
         {task && item && <button type="button" className="secondary-button" disabled={busy} onClick={() => { setDraft(task.draft); queue.remove(task.id); }}>放弃新图片，保留原有白底图</button>}

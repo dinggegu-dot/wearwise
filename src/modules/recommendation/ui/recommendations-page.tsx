@@ -29,6 +29,47 @@ import { OutfitFlatLay } from './outfit-flat-lay';
 import { OutfitGarmentList } from './outfit-garment-list';
 import { FeedbackDialog } from './feedback-dialog';
 import { FeedbackSavedDialog } from './feedback-saved-dialog';
+import type { SceneTag, StyleTag } from '@/shared/domain/tags';
+
+interface ScenarioPreset {
+  readonly id: string;
+  readonly label: string;
+  readonly summary: string;
+  readonly styleTags: readonly StyleTag[];
+  readonly prefText: string;
+  readonly scene: SceneTag;
+  readonly customScene: string;
+}
+
+const DEMO_SCENARIO_PRESETS: readonly ScenarioPreset[] = [
+  {
+    id: 'classroom-cafe',
+    label: '课堂汇报 + 咖啡馆',
+    summary: '简约风 · 利落且方便全天步行',
+    styleTags: ['简约风'],
+    prefText: '低饱和度浅色系，干净清爽、方便走路',
+    scene: '学习',
+    customScene: '早上课堂汇报，结束后步行去咖啡馆'
+  },
+  {
+    id: 'business-office',
+    label: '清晨商务通勤会议',
+    summary: '优雅风 · 藏青西装利落叠穿',
+    styleTags: ['优雅风', '简约风'],
+    prefText: '想穿藏青西装外套叠穿衬衫与深灰直筒西裤，配正式乐福鞋',
+    scene: '上班',
+    customScene: '上午写字楼正式会议与客户汇报'
+  },
+  {
+    id: 'autumn-date',
+    label: '秋日街拍风衣叠穿',
+    summary: '复古风 · 暖中性色风衣层次',
+    styleTags: ['复古风', '简约风'],
+    prefText: '温润的燕麦色毛衣叠穿卡其风衣，配暖棕色皮鞋',
+    scene: '约会',
+    customScene: '秋日傍晚咖啡馆与街区散步'
+  }
+];
 
 type PageOperation =
   | 'generate'
@@ -732,6 +773,30 @@ export function RecommendationsPage() {
     }
   };
 
+  // 一键应用典型演示场景：同步更新左侧四项条件草稿并立即生成穿搭。
+  const applyScenarioPreset = async (preset: ScenarioPreset) => {
+    const base = settingsRef.current;
+    if (!base || controlsDisabled) return;
+    await updateSettings({
+      ...base,
+      memory: true,
+      weather: staticPages ? true : base.weather,
+      preference: {
+        ...base.preference,
+        enabled: true,
+        styleTags: [...preset.styleTags],
+        text: preset.prefText
+      },
+      scene: {
+        enabled: true,
+        selected: preset.scene,
+        custom: preset.customScene
+      },
+      updatedAt: new Date().toISOString()
+    });
+    await generate();
+  };
+
   const current = roundView.current;
 
   return (
@@ -791,8 +856,28 @@ export function RecommendationsPage() {
             根据已经应用的条件和当前可用衣物生成搭配。
           </p>
 
-          {staticPages && <p className="pages-engine-note">{byokActive ? '当前使用你配置的 OpenRouter 云端模型进行搭配。' : '免 Key 在线体验模式 · 本地智能搭配引擎已就绪，支持天气、场景、风格、单件替换与三源记忆。'}</p>}
+          {staticPages && <p className="pages-engine-note">{byokActive ? '当前使用你配置的 OpenRouter 云端模型进行搭配。' : '免 Key 在线体验模式 · 12 件实拍白底胶囊衣橱已就绪，支持四项隔离条件、单件冻结替换与三源记忆。'}</p>}
           {mode === 'demo' && !staticPages && <p>使用示例衣橱时，可关闭推荐条件里的天气开关后生成。</p>}
+
+          {(staticPages || mode === 'demo') && settings && (
+            <div className="scenario-presets" aria-label="一键体验典型穿搭场景">
+              <span className="scenario-presets-label">一键代入典型场景：</span>
+              <div className="scenario-presets-row">
+                {DEMO_SCENARIO_PRESETS.map(preset => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className="scenario-chip"
+                    disabled={controlsDisabled}
+                    onClick={() => void applyScenarioPreset(preset)}
+                  >
+                    <strong>{preset.label}</strong>
+                    <small>{preset.summary}</small>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           <button
             type="button"

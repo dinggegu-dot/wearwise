@@ -6,7 +6,7 @@
 
 [![播放 WearWise 产品演示，封面展示同一人在三种场合的穿搭](public/demo/cover.jpg)](https://dinggegu-dot.github.io/wearwise/demo/wearwise.mp4)
 
-**零门槛在线体验**：点击上方 [在线完整体验版](https://dinggegu-dot.github.io/wearwise/) 即可免 Key 直接体验全部五个页面（首访自动载入 8 件示例衣橱，支持本地智能搭配、单件替换、换一套、单轮与永久三源记忆、一键试玩穿搭灵感分析、浏览器端 BiRefNet 白底抠图，并支持在顶部栏按需填入你自己的 OpenRouter API Key 直连云端大模型，仅暂存当前标签页 `sessionStorage`）。视频使用正式 Chrome 录制完整云端 AI 流程，保留真实中文界面并配有英文旁白和同步字幕。[下载 MP4](https://github.com/dinggegu-dot/wearwise/raw/refs/heads/main/public/demo/wearwise.mp4) · [英文字幕 SRT](public/demo/wearwise.en.srt) · [英文旁白全文](docs/demo/narration.en.md)
+**零门槛在线体验**：点击上方 [在线完整体验版](https://dinggegu-dot.github.io/wearwise/) 即可免 Key 直接体验全部五个页面（首访自动载入 **12 件实拍白底胶囊衣橱**、预置首页今日穿搭、真实穿搭灵感与三源长期审美记忆；支持一键试玩 3 张真实生活原照「白底抠图对照 + AI 结构化判断说明」、3 组典型场景一键搭配、单件冻结替换、单轮/永久反馈状态机、浏览器端 BiRefNet 实时白底抠图，并支持按需填入你自己的 OpenRouter API Key 直连云端大模型，仅暂存当前标签页 `sessionStorage`）。视频使用正式 Chrome 录制完整云端 AI 流程，保留真实中文界面并配有英文旁白和同步字幕。[下载 MP4](https://github.com/dinggegu-dot/wearwise/raw/refs/heads/main/public/demo/wearwise.mp4) · [英文字幕 SRT](public/demo/wearwise.en.srt) · [英文旁白全文](docs/demo/narration.en.md)
 
 ## 跟着视频逛一遍
 

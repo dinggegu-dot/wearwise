@@ -104,7 +104,7 @@ test('R5-06 换图失败和取消保留旧记录，保存故障保留新草稿�
 });
 
 test('R5-12 桌面和移动端视觉证据及弹窗无横向溢出',async({page})=>{
-  await page.goto('/wardrobe');await page.getByRole('button',{name:'切换示例模式'}).click();await expect(page.locator('.wardrobe-grid article')).toHaveCount(8);
+  await page.goto('/wardrobe');await page.getByRole('button',{name:'切换示例模式'}).click();await expect(page.locator('.wardrobe-grid article')).toHaveCount(12);
   await page.setViewportSize({width:1536,height:1024});await page.screenshot({path:'test-results/round5/wardrobe-desktop.png',fullPage:true});
   await page.locator('.wardrobe-grid article').first().getByRole('button',{name:'查看详情'}).click();await page.screenshot({path:'test-results/round5/detail-desktop.png',fullPage:true});await page.getByRole('button',{name:'编辑衣物',exact:true}).click();await page.screenshot({path:'test-results/round5/editor-desktop.png',fullPage:true});
   for(const width of [390,320]){await page.setViewportSize({width,height:844});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);expect(await page.getByRole('dialog').evaluate(e=>e.scrollWidth<=e.clientWidth)).toBe(true);await page.screenshot({path:`test-results/round5/editor-mobile-${width}.png`,fullPage:true});}

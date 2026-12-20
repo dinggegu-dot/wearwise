@@ -16,7 +16,8 @@ export interface UploadTask {
 interface Ports {
   requireTarget?: boolean;
   prepare(file: File, signal: AbortSignal, validated?: (image: PreparedImage) => void, crop?: ImageCrop): Promise<PreparedImage>;
-  recognize?: (image: Blob, signal: AbortSignal) => Promise<RecognitionCandidate>;
+  recognize?: (image: Blob, signal: AbortSignal, file?: File) => Promise<RecognitionCandidate>;
+  canRecognize?: (file: File) => boolean;
   save(draft: WardrobeDraft, white: Blob, requestId: string): ReturnType<WardrobeService['add']>;
 }
 type Runtime = { abort: AbortController; touched: Set<keyof WardrobeDraft>; initialDraft: WardrobeDraft; whiteOnly?: boolean; recognitionOnly?: boolean };
@@ -46,7 +47,8 @@ export class UploadTasks {
     const added = files.map(file => {
       const id = crypto.randomUUID();
       const invalid = !file.size || file.size > 10 * 1024 * 1024;
-      const task: UploadTask = { id, requestId: crypto.randomUUID(), sequence: 0, file: invalid ? undefined : file, filename: file.name, draft: blankDraft(category), status: invalid ? 'failed' : this.ports.requireTarget ? 'awaiting-target' : 'queued', imageError: invalid ? '图片大小须在 10 MB 以内，请更换图片。' : undefined, selected: false, manual: !this.ports.recognize, preparing: false, recognizing: false, recognized: false, warnings: [] };
+      const canAutoRecognize = !invalid && Boolean(this.ports.recognize) && (this.ports.canRecognize ? this.ports.canRecognize(file) : true);
+      const task: UploadTask = { id, requestId: crypto.randomUUID(), sequence: 0, file: invalid ? undefined : file, filename: file.name, draft: blankDraft(category), status: invalid ? 'failed' : this.ports.requireTarget ? 'awaiting-target' : 'queued', imageError: invalid ? '图片大小须在 10 MB 以内，请更换图片。' : undefined, selected: false, manual: !canAutoRecognize, preparing: false, recognizing: false, recognized: false, warnings: [] };
       this.tasks.push(task); this.runtime.set(id, { abort: new AbortController(), touched: new Set(), initialDraft: task.draft }); return id;
     });
     this.emit(); void this.pump(); return added;
@@ -98,6 +100,7 @@ export class UploadTasks {
     if (!file.size || file.size > 10 * 1024 * 1024) throw new Error('图片大小须在 10 MB 以内。');
     const task = this.find(id); if (!task || task.status === 'saving' || task.status === 'saved') return;
     task.file = file; task.filename = file.name;
+    task.manual = !(Boolean(this.ports.recognize) && (this.ports.canRecognize ? this.ports.canRecognize(file) : true));
     this.resetProcessing(task);
   }
   private resetProcessing(task: UploadTask) {
@@ -133,7 +136,7 @@ export class UploadTasks {
     try {
       const signal = AbortSignal.any([abort.signal, deadline.signal]);
       const candidate = await Promise.race([
-        this.ports.recognize(image.blob, signal),
+        this.ports.recognize(image.blob, signal, task.file),
         new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(new Error('AI 识别超时或已取消，请重试或手动填写。')), { once: true })),
       ]);
       if (!this.valid(task, seq, abort)) return;

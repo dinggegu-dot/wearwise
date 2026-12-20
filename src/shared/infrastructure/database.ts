@@ -5,6 +5,7 @@ import type { ActiveBatch, OutfitRecord, RecommendationStore } from '@/modules/r
 import type { Inspiration } from '@/modules/inspiration';
 import type { Preference } from '@/modules/preferences';
 import type { OutfitResult } from '@/modules/session/schema';
+import type { DemoSeedPayload } from '@/modules/demo';
 import { DexieUnitOfWork } from '@/shared/infrastructure/unit-of-work';
 import { beijingDate, beijingMidnight } from '@/shared/domain/beijing-date';
 import { MAX_NOTE_LENGTH, MAX_OTHER_NOTES, MAX_TAGS, mapTag, resolveTags } from '@/shared/domain/tags';
@@ -258,18 +259,43 @@ export class DexieRecommendationStore implements RecommendationStore {
   }
   getFeedback(outfitId: string) { return this.db.feedback.get(outfitId); }
 }
+export const DEMO_SEED_VERSION = 2;
+
 export class DexieDemoStore {
   private readonly uow: DexieUnitOfWork;
   constructor(db: WearWiseDatabase) { this.uow = new DexieUnitOfWork(db); }
-  async seed(records: { garment: Garment; media: Media }[], reset: boolean) {
+  async seed(payload: DemoSeedPayload | { garment: Garment; media: Media }[], reset: boolean) {
+    const normalized: DemoSeedPayload = Array.isArray(payload) ? { garments: payload } : payload;
     await this.uow.write('demo', async tx => {
       if (tx.mode !== 'demo') throw new Error('仅可初始化示例衣橱');
       const oldRevision = Number((await tx.meta.get('wardrobeRevision'))?.value ?? 0);
-      if (!reset && (await tx.meta.get('demoSeedVersion'))?.value === 1) return;
-      if (reset) { await tx.garments.clear(); await tx.media.clear(); await tx.outfits.clear(); await tx.feedback.clear(); await tx.meta.clear(); await tx.clearRound2(); }
-      for (const record of records) { await tx.media.add(record.media); await tx.garments.add(record.garment); }
+      const currentVersion = Number((await tx.meta.get('demoSeedVersion'))?.value ?? 0);
+      if (!reset && currentVersion === DEMO_SEED_VERSION) return;
+      // 重置或从旧版（v1 矢量假衣物）自动升级到 v2 实拍胶囊衣橱时，先原子清空旧示例表。
+      if (reset || currentVersion !== DEMO_SEED_VERSION) {
+        await tx.garments.clear();
+        await tx.media.clear();
+        await tx.outfits.clear();
+        await tx.feedback.clear();
+        await tx.meta.clear();
+        await tx.clearRound2();
+      }
+      for (const record of normalized.garments) {
+        await tx.media.add(record.media);
+        await tx.garments.add(record.garment);
+      }
+      for (const insp of normalized.inspirations ?? []) {
+        await tx.media.add(insp.media);
+      }
+      await tx.seedRound2({
+        inspirations: normalized.inspirations?.map(item => item.inspiration),
+        preferences: normalized.preferences,
+        homeResult: normalized.homeResult,
+        homeState: normalized.homeState
+      });
       await tx.meta.put({ key: 'wardrobeRevision', value: oldRevision + 1 });
-      await tx.meta.put({ key: 'demoSeedVersion', value: 1 }); await tx.meta.remove('activeBatch');
+      await tx.meta.put({ key: 'demoSeedVersion', value: DEMO_SEED_VERSION });
+      await tx.meta.remove('activeBatch');
     });
   }
 }

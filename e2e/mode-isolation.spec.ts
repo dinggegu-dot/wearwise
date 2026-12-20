@@ -18,7 +18,7 @@ test('首次直接进入真实衣橱；切换示例后数据仍隔离', async ({
   await expect(page.getByRole('heading', {name:'真实衣物'})).toBeVisible();
   await page.getByRole('button', {name:'切换示例模式'}).click();
   await expect(page.getByText('示例模式 · 示例数据')).toBeVisible();
-  await expect(page.locator('article')).toHaveCount(8);
+  await expect(page.locator('article')).toHaveCount(12);
   await expect(page.getByText('真实衣物')).toHaveCount(0);
   await page.getByRole('link', {name:'穿搭推荐', exact:true}).click();
   await expect(page.getByText(/示例天气 · 深圳/)).toBeVisible();
@@ -40,7 +40,7 @@ test('首次直接进入真实衣橱；切换示例后数据仍隔离', async ({
   await expect(other.locator('article').filter({hasText:'当前穿搭'})).toBeVisible();
   page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', {name:'重置示例'}).click();
-  await expect(page.locator('article')).toHaveCount(8);
+  await expect(page.locator('article')).toHaveCount(12);
   await other.reload();
   await expect(other.locator('article').filter({hasText:'当前穿搭'})).toHaveCount(0);
   await other.close();
@@ -87,7 +87,7 @@ test('反馈写入失败时显示错误，可重试并持久化',async({page})=>
   await expect.poll(readSaved).toEqual([expect.objectContaining({ choice: 'like', reason: '颜色搭配好' })]);
 });
 
-test('示例初始化失败不留下半库，重试后完整恢复八件',async({page})=>{
+test('示例初始化失败不留下半库，重试后完整恢复十二件',async({page})=>{
   await page.addInitScript(()=>{
     const original=IDBObjectStore.prototype.add;
     (window as unknown as {failSeed:boolean}).failSeed=true;
@@ -105,5 +105,5 @@ test('示例初始化失败不留下半库，重试后完整恢复八件',async(
   });
   expect(counts).toEqual([0,0]);
   await page.getByRole('button',{name:'切换示例模式'}).click();await expect(page.getByText('示例模式 · 示例数据')).toBeVisible();
-  await page.getByRole('link',{name:'我的衣橱',exact:true}).click();await expect(page.locator('article')).toHaveCount(8);
+  await page.getByRole('link',{name:'我的衣橱',exact:true}).click();await expect(page.locator('article')).toHaveCount(12);
 });

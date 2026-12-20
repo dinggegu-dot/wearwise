@@ -10,10 +10,11 @@
 .r5-wardrobe .wardrobe-filters button[aria-pressed=true] { background:#6c815d;color:white;border-color:#6c815d; }
 .storage-note { color:#74796f;font-size:13px;margin:0 0 20px; }
 .r5-wardrobe .wardrobe-grid { grid-template-columns:repeat(4,minmax(0,1fr));gap:14px; }
-.r5-wardrobe .wardrobe-item { border-color:#dfdfd7;border-radius:13px; }
-.card-photo { position:relative;background:#fff; }
+.r5-wardrobe .wardrobe-item { border-color:#e2e5dc;border-radius:14px;transition:transform 200ms cubic-bezier(0.22,1,0.36,1),box-shadow 200ms ease,border-color 180ms ease; }
+.r5-wardrobe .wardrobe-item:hover { border-color:#c9d4c2;box-shadow:0 10px 26px rgba(52,72,58,0.065);transform:translateY(-2px); }
+.card-photo { position:relative;background:#fff;border-bottom:1px solid #f2f3ec; }
 .card-photo>button { width:100%;display:block;border:0;padding:0;background:white; }
-.r5-wardrobe .wardrobe-image { background:#fff;height:190px;object-fit:contain;padding:8px; }
+.r5-wardrobe .wardrobe-image { background:#ffffff;height:230px;object-fit:contain;padding:0; }
 .r5-wardrobe .wardrobe-item-content { padding:4px 14px 12px; }
 .r5-wardrobe .wardrobe-item-content h2 { font-size:17px;color:#171e17;margin:2px 0 8px;font-weight:650;overflow-wrap:anywhere; }
 .card-tags { display:flex;gap:6px;flex-wrap:wrap; }
@@ -113,3 +114,55 @@
 .target-outline { position: absolute; box-shadow: 0 0 0 999px #1820178c; border: 2px solid #fff; pointer-events: none; }
 .target-edges { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; }
 .target-edges input { width: 100%; }
+
+/* 真实实拍原照一键试玩白底入库条 */
+.raw-sample-strip {
+  margin: 12px 0;
+  padding: 12px;
+  border-radius: 10px;
+  background: #f6f8f2;
+  border: 1px solid #dfe6d8;
+}
+.raw-sample-head {
+  display: grid;
+  gap: 3px;
+  margin-bottom: 10px;
+}
+.raw-sample-head strong { font-size: 13px; color: #2b402c; }
+.raw-sample-head span { font-size: 11.5px; color: #697765; line-height: 1.45; }
+.raw-sample-grid {
+  display: grid;
+  gap: 8px;
+}
+.raw-sample-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 10px 7px 7px;
+  border: 1px solid #d5dfd0;
+  border-radius: 9px;
+  background: #ffffff;
+  text-align: left;
+  color: #2f422e;
+  transition: border-color 180ms ease, background 180ms ease, transform 180ms cubic-bezier(0.22,1,0.36,1);
+}
+.raw-sample-card:hover:not(:disabled) {
+  border-color: #7c9676;
+  background: #f9fbf7;
+  transform: translateY(-1px);
+}
+.raw-sample-card img {
+  width: 48px;
+  height: 48px;
+  border-radius: 7px;
+  object-fit: cover;
+  flex: none;
+  display: block;
+}
+.raw-sample-card span { display: grid; gap: 2px; min-width: 0; }
+.raw-sample-card b { font-size: 13px; color: #263927; }
+.raw-sample-card small { font-size: 11px; color: #6e7c6b; }
+@media (prefers-reduced-motion: reduce) {
+  .r5-wardrobe .wardrobe-item, .raw-sample-card { transition: none !important; transform: none !important; }
+}

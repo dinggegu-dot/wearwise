@@ -87,12 +87,19 @@ export function HomePage() {
         <p className="greeting">你好，欢迎来到 WearWise <span>✳</span></p>
         <h1>让穿搭变简单，<br/><em>让生活更从容。</em></h1>
         <p className="hero-description">为你的衣橱留一个舒适的空间。<br/>整理所爱，发现每一天的穿搭灵感。</p>
+        {(staticPages || mode === 'demo') && (
+          <ul className="home-essence-pills" aria-label="核心体验亮点">
+            <li>12 件实拍白底胶囊衣橱</li>
+            <li>支持单件冻结替换</li>
+            <li>三源审美记忆闭环</li>
+          </ul>
+        )}
         <div className="hero-actions"><Link href="/wardrobe" className="primary-link">进入我的衣橱 <ArrowRight size={17}/></Link><Link href="/recommendations" className="text-link">探索穿搭 <ArrowUpRight size={16}/></Link></div>
       </div>
       <section className="home-today" aria-label="今日穿搭" aria-busy={!!busy}>
         <span className="section-kicker">TODAY'S LOOK</span><h2>今日穿搭</h2>
         <div className="home-basis-tags"><span>长期偏好</span><span>当天真实天气</span></div>
-        {staticPages && <p className="pages-engine-note">{byokActive ? '当前使用你配置的 OpenRouter 云端模型进行搭配。' : '免 Key 在线体验模式 · 本地智能搭配引擎已就绪，可直接体验生成与换件。'}</p>}
+        {staticPages && <p className="pages-engine-note">{byokActive ? '当前使用你配置的 OpenRouter 云端模型进行搭配。' : '免 Key 在线体验 · 12 件实拍白底单品已预置，可直接点右侧「换掉这件」体验单件冻结替换或「换一套」。'}</p>}
         {readError && <div role="alert">{readError} <button onClick={() => void refresh()}>重试读取</button></div>}
         {!ready && !readError && <p role="status">正在读取首页…</p>}
         {busy && <p role="status">{busy.kind === 'swap-item' ? '正在寻找替代衣物…' : '正在为你搭配…'}</p>}

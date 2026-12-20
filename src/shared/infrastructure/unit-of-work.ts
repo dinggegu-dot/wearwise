@@ -2,8 +2,11 @@ import type { Table } from 'dexie';
 import { z } from 'zod';
 import { imageInUse, type WearWiseDatabase } from '@/shared/infrastructure/database';
 import { garmentSchema } from '@/modules/wardrobe';
+import { inspirationSchema } from '@/modules/inspiration';
+import { preferenceSchema } from '@/modules/preferences';
+import { homeStateSchema, outfitResultSchema, stateKeys } from '@/modules/session/schema';
 import type { OutfitRecord } from '@/modules/recommendation/service';
-import type { TransactionContext, UnitOfWork, WriteScope } from '@/shared/domain/unit-of-work';
+import type { DemoRound2Seed, TransactionContext, UnitOfWork, WriteScope } from '@/shared/domain/unit-of-work';
 
 const metaSchemas = {
   wardrobeRevision:z.number().int().nonnegative().safe(),
@@ -46,7 +49,14 @@ export class DexieUnitOfWork implements UnitOfWork {
       outfits:{get:async id=>{check('outfits');return db.outfits.get(id);},findBatch:async id=>{check('outfits');return (await db.outfits.where('batchId').equals(id).toArray()).filter((value):value is OutfitRecord=>value.recordVersion===2).sort((a,b)=>(a.position??0)-(b.position??0)||a.id.localeCompare(b.id));},addMany:async values=>{check('outfits');await db.outfits.bulkAdd(values);},clear:async()=>{clear('outfits');await db.outfits.clear();}},
       feedback:{get:async id=>{check('feedback');return db.feedback.get(id);},put:async value=>{check('feedback');await db.feedback.put(value);},clear:async()=>{clear('feedback');await db.feedback.clear();}},
       meta:{get:async key=>{check('meta');checkMeta(key);const value=await db.meta.get(key);if(value)checkMeta(key,value.value);return value;},put:async value=>{check('meta');checkMeta(value.key,value.value);await db.meta.put(value);},remove:async key=>{check('meta');checkMeta(key);await db.meta.delete(key);},clear:async()=>{clear('meta');await db.meta.clear();}},
-      clearRound2:async()=>{for(const t of imageRefs)clear(t);await Promise.all([db.inspirations.clear(),db.preferences.clear(),db.results.clear(),db.state.clear()]);}
+      clearRound2:async()=>{for(const t of imageRefs)clear(t);await Promise.all([db.inspirations.clear(),db.preferences.clear(),db.results.clear(),db.state.clear()]);},
+      seedRound2:async(data: DemoRound2Seed)=>{
+        for(const t of imageRefs)clear(t);
+        for(const item of data.inspirations ?? []) await db.inspirations.add(inspirationSchema.parse(item));
+        for(const pref of data.preferences ?? []) await db.preferences.add(preferenceSchema.parse(pref));
+        if(data.homeResult) await db.results.add(outfitResultSchema.parse(data.homeResult));
+        if(data.homeState) await db.state.put({ key: stateKeys.home, value: homeStateSchema.parse(data.homeState) });
+      }
     };
   }
   async readWardrobeSnapshot() {

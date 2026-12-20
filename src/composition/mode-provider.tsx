@@ -1,4 +1,6 @@
 'use client';
+import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import { SharedWeatherProvider } from '@/modules/weather/ui/shared-weather';
 import { createContext, useContext, useEffect, useState } from 'react';
 import { createServices, type Mode } from '@/composition';
@@ -25,6 +27,7 @@ export function ModeProvider({children}:{children:React.ReactNode}) {
   const [error,setError] = useState('');
 
   // 静态在线体验版（GitHub Pages）的可选 BYOK OpenRouter 设置弹窗状态
+  const pathname = usePathname();
   const [byokActive, setByokActive] = useState(false);
   const [byokOpen, setByokOpen] = useState(false);
   const [byokKey, setByokKey] = useState('');
@@ -115,6 +118,24 @@ export function ModeProvider({children}:{children:React.ReactNode}) {
         )}
         {error && <span role="alert">{error}</span>}
       </div>
+
+      {IS_STATIC_PAGES && mode === 'demo' && (
+        <nav className="essence-tour-bar" aria-label="核心功能体验导览">
+          <span className="essence-tour-title">项目精髓直达</span>
+          <Link href="/wardrobe" className={pathname?.startsWith('/wardrobe') ? 'essence-step active' : 'essence-step'}>
+            <b>01</b> 12 件实拍衣橱与原照白底抠图
+          </Link>
+          <Link href="/recommendations" className={pathname?.startsWith('/recommendations') ? 'essence-step active' : 'essence-step'}>
+            <b>02</b> 4 项条件开关与单件冻结替换
+          </Link>
+          <Link href="/inspiration" className={pathname?.startsWith('/inspiration') ? 'essence-step active' : 'essence-step'}>
+            <b>03</b> 穿搭参考图拆解与偏好提取
+          </Link>
+          <Link href="/preferences" className={pathname?.startsWith('/preferences') ? 'essence-step active' : 'essence-step'}>
+            <b>04</b> 三源长期审美记忆状态机
+          </Link>
+        </nav>
+      )}
 
       {IS_STATIC_PAGES && byokOpen && (
         <div className="byok-backdrop" role="presentation" onClick={e => { if (e.target === e.currentTarget) setByokOpen(false); }}>
