@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { createServices, Mode } from '@/composition';
 import { illustration } from '@/composition';
-import { DEMO_RAW_GARMENT_SAMPLES, demoAssetUrl, findDemoRawSample, type DemoRawGarmentSample } from '@/modules/demo';
+import { DEMO_RAW_GARMENT_SAMPLES, createDemoFile, demoAssetUrl, findDemoRawSample, type DemoRawGarmentSample } from '@/modules/demo';
 import type { Category, Garment } from '..';
 import { prepareImage, type PreparedImage } from '@/modules/media/browser-image-processor';
 import { removeBackgroundOnline } from '@/modules/media/openrouter-background-client';
@@ -40,20 +40,20 @@ function useQueue(services: Services, mode: Mode, item?: Garment) {
   const [queue] = useState(() => new UploadTasks({
     requireTarget: online,
     prepare: (file, signal, validated, crop) => {
-      const sample = allowDemoRaw ? findDemoRawSample(file.name) : undefined;
+      const sample = allowDemoRaw ? findDemoRawSample(file) : undefined;
       if (sample) return prepareDemoRawSample(sample, file, signal, validated);
       return prepareImage(file, signal, validated, online ? removeBackgroundOnline : undefined, crop);
     },
     canRecognize: online
       ? () => true
       : allowDemoRaw
-        ? file => Boolean(findDemoRawSample(file.name))
+        ? file => Boolean(findDemoRawSample(file))
         : undefined,
     recognize: online
       ? (blob, signal) => services.recognition.recognize(blob, signal)
       : allowDemoRaw
         ? async (_blob, signal, file) => {
-            const sample = file ? findDemoRawSample(file.name) : undefined;
+            const sample = file ? findDemoRawSample(file) : undefined;
             if (!sample) throw new Error('当前照片请手动确认标签信息。');
             if (signal.aborted) throw new DOMException('已取消', 'AbortError');
             return { candidateId: crypto.randomUUID(), ...sample.candidate };
@@ -100,7 +100,7 @@ export function WardrobeEditor({ services, mode, category, item, onClose, onSave
       const response = await fetch(demoAssetUrl(sample.rawPath));
       if (!response.ok) throw new Error('示例实拍照片加载失败，请重试。');
       const blob = await response.blob();
-      const file = new File([blob], sample.filename, { type: 'image/jpeg' });
+      const file = createDemoFile(sample, blob);
       choose(file);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '示例实拍照片加载失败。');

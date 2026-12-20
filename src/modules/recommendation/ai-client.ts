@@ -2,6 +2,7 @@
 import type { Garment, Category } from '@/modules/wardrobe';
 import type { WeatherSnapshot, GarmentSnapshot } from '@/modules/session/schema';
 import { getByokConfig, callByokRecommendation } from '@/shared/infrastructure/byok-openrouter';
+import { sampleImageRGB } from '@/modules/media/sample-image';
 import { recommendLocally } from './local-smart-engine';
 
 /**
@@ -127,6 +128,39 @@ function isAbortError(error: unknown): boolean {
   );
 }
 
+function tone([r, g, b]: [number, number, number]): string {
+  const max = Math.max(r, g, b);
+  const delta = max - Math.min(r, g, b);
+  if (max < 45) return '黑色';
+  if (delta / max < 0.17) return max > 195 ? '白色' : max < 90 ? '深灰色' : '灰色';
+  if (r === max && g > b + delta * 0.5) return g > r * 0.85 ? '黄色' : '橙色';
+  if (g === max) return b > r + delta * 0.6 ? '青色' : '绿色';
+  if (Math.min(r, b) > g + delta * 0.55) return '紫色';
+  return r === max ? '红色' : '蓝色';
+}
+
+// 静态版只把色调加入本轮条件，不修改草稿，也不把参考图交给外部服务。
+async function pagesInput(input: AIRecommendationInput, signal?: AbortSignal): Promise<AIRecommendationInput> {
+  const preference = input.conditions.preference;
+  if (!preference?.imageIds.length) return input;
+  const colors = new Set<string>();
+  for (const id of preference.imageIds) {
+    try {
+      colors.add(tone(await sampleImageRGB(input.referenceImages!.get(id)!)));
+    } catch {
+      signal?.throwIfAborted();
+      throw new AIRecommendationClientError('INVALID_REFERENCE_IMAGES', '无法读取参考图颜色，请更换或移除图片。', false);
+    }
+    signal?.throwIfAborted();
+  }
+  const text = [preference.text, '参考图色调：' + [...colors].join('、')].filter(Boolean).join(' ');
+  return {
+    wardrobe: input.wardrobe,
+    operation: input.operation,
+    conditions: { ...input.conditions, preference: { ...preference, text, imageIds: [] } }
+  };
+}
+
 /**
  * 构造推荐 API 请求。
  *
@@ -244,10 +278,12 @@ export async function requestAIRecommendation(
   // 默认使用免 Key 本地智能搭配引擎；若用户主动在顶部配置了自有 OpenRouter Key，则直连 OpenRouter。
   if (process.env.NEXT_PUBLIC_RUNTIME_TARGET === 'pages' && !options.fetcher) {
     options.signal?.throwIfAborted();
+    const prepared = await pagesInput(input, options.signal);
+    options.signal?.throwIfAborted();
     const byok = getByokConfig();
     if (byok) {
       try {
-        const result = await callByokRecommendation(input, byok, options.signal);
+        const result = await callByokRecommendation(prepared, byok, options.signal);
         if (!isRecommendationResult(result)) {
           throw new AIRecommendationClientError('INVALID_API_RESPONSE', '云端模型返回格式不正确。', false);
         }
@@ -262,16 +298,7 @@ export async function requestAIRecommendation(
         );
       }
     }
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(resolve, 180);
-      const onAbort = () => {
-        clearTimeout(timer);
-        reject(new DOMException('已取消', 'AbortError'));
-      };
-      options.signal?.addEventListener('abort', onAbort, { once: true });
-    });
-    options.signal?.throwIfAborted();
-    return recommendLocally(input);
+    return recommendLocally(prepared);
   }
 
   const fetcher = options.fetcher ?? fetch;

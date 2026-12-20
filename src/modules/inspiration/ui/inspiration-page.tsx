@@ -4,7 +4,7 @@ import { Image as ImageIcon, LoaderCircle, TriangleAlert, X } from 'lucide-react
 import { createServices } from '@/composition';
 import { useMode } from '@/composition/mode-provider';
 import type { Inspiration } from '@/modules/inspiration';
-import { DEMO_INSPIRATION_SAMPLES, demoAssetUrl, type DemoInspirationSample } from '@/modules/demo';
+import { DEMO_INSPIRATION_SAMPLES, createDemoFile, demoAssetUrl, type DemoInspirationSample } from '@/modules/demo';
 import { summarizeInspirations } from '@/modules/inspiration/summaries';
 import { analyzeInspirationLocally } from '@/modules/inspiration/local-analyzer';
 import { callByokInspiration, getByokConfig } from '@/shared/infrastructure/byok-openrouter';
@@ -91,7 +91,7 @@ export function InspirationPage() {
       const response = await fetch(demoAssetUrl(picked.assetPath));
       if (!response.ok) throw new Error('示例灵感图片加载失败。');
       const blob = await response.blob();
-      const sampleFile = new File([blob], picked.filename, { type: blob.type || 'image/jpeg' });
+      const sampleFile = createDemoFile(picked, blob);
       choose(sampleFile);
     } catch (cause) {
       if (active.current) setError(cause instanceof Error ? cause.message : '示例灵感图片加载失败，请直接上传本地图片。');

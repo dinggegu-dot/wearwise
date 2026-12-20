@@ -5,7 +5,7 @@ import type { ActiveBatch, OutfitRecord, RecommendationStore } from '@/modules/r
 import type { Inspiration } from '@/modules/inspiration';
 import type { Preference } from '@/modules/preferences';
 import type { OutfitResult } from '@/modules/session/schema';
-import type { DemoSeedPayload } from '@/modules/demo';
+import { illustration, type DemoSeedPayload } from '@/modules/demo';
 import { DexieUnitOfWork } from '@/shared/infrastructure/unit-of-work';
 import { beijingDate, beijingMidnight } from '@/shared/domain/beijing-date';
 import { MAX_NOTE_LENGTH, MAX_OTHER_NOTES, MAX_TAGS, mapTag, resolveTags } from '@/shared/domain/tags';
@@ -263,23 +263,57 @@ export const DEMO_SEED_VERSION = 2;
 
 export class DexieDemoStore {
   private readonly uow: DexieUnitOfWork;
-  constructor(db: WearWiseDatabase) { this.uow = new DexieUnitOfWork(db); }
+  constructor(private readonly db: WearWiseDatabase) { this.uow = new DexieUnitOfWork(db); }
   async seed(payload: DemoSeedPayload | { garment: Garment; media: Media }[], reset: boolean) {
     const normalized: DemoSeedPayload = Array.isArray(payload) ? { garments: payload } : payload;
     await this.uow.write('demo', async tx => {
       if (tx.mode !== 'demo') throw new Error('仅可初始化示例衣橱');
       const oldRevision = Number((await tx.meta.get('wardrobeRevision'))?.value ?? 0);
       const currentVersion = Number((await tx.meta.get('demoSeedVersion'))?.value ?? 0);
-      if (!reset && currentVersion === DEMO_SEED_VERSION) return;
-      // 重置或从旧版（v1 矢量假衣物）自动升级到 v2 实拍胶囊衣橱时，先原子清空旧示例表。
-      if (reset || currentVersion !== DEMO_SEED_VERSION) {
-        await tx.garments.clear();
-        await tx.media.clear();
-        await tx.outfits.clear();
-        await tx.feedback.clear();
-        await tx.meta.clear();
-        await tx.clearRound2();
+      if (!reset && currentVersion === DEMO_SEED_VERSION) {
+        // 保留媒体 ID，避免重建示例库导致用户数据和历史搭配丢失。
+        const candidates: { id: string; fresh: Blob; fallback: Blob }[] = [];
+        const [garments, inspirations] = await Promise.all([tx.garments.list(), this.db.inspirations.toArray()]);
+        for (const item of garments) {
+          if (item.sourceType !== 'demo' || item.deletedAt || item.revision !== 1) continue;
+          const entry = normalized.garments.find(({ garment }) =>
+            garment.name === item.name && garment.category === item.category &&
+            garment.color === item.color && garment.description === item.description);
+          if (entry?.media.blob.type === 'image/jpeg') {
+            candidates.push({ id: item.imageId, fresh: entry.media.blob, fallback: illustration(item.category, item.color) });
+          }
+        }
+        for (const item of inspirations) {
+          if (item.revision !== 1) continue;
+          const entry = normalized.inspirations?.find(({ inspiration }) =>
+            inspiration.name === item.name && inspiration.analysis === item.analysis);
+          if (entry?.media.blob.type === 'image/jpeg') {
+            candidates.push({ id: item.imageId, fresh: entry.media.blob, fallback: illustration('outerwear', '卡其色') });
+          }
+        }
+        if (!candidates.length) return;
+        const saved = await this.db.media.bulkGet(candidates.map(item => item.id));
+        const missing = candidates.filter(({ fallback }, index) => {
+          const blob = saved[index]?.blob;
+          return blob?.type === fallback.type && blob.size === fallback.size;
+        });
+        if (!missing.length) return;
+        // 只比较疑似占位图的实际内容。等待 Blob 解码时保持写事务有效。
+        const matches = await Dexie.waitFor(Promise.all(missing.map(async ({ id, fallback }) => {
+          const blob = saved.find(media => media?.id === id)!.blob;
+          return (await blob.text()) === (await fallback.text());
+        })));
+        await Promise.all(missing.map(({ id, fresh }, i) => matches[i] && tx.media.put({ id, blob: fresh })));
+        return;
       }
+      if (!reset && currentVersion > DEMO_SEED_VERSION) throw new Error('示例衣橱版本较新，请刷新页面。');
+      // 仅在重置或旧版升级时重建。
+      await tx.garments.clear();
+      await tx.media.clear();
+      await tx.outfits.clear();
+      await tx.feedback.clear();
+      await tx.meta.clear();
+      await tx.clearRound2();
       for (const record of normalized.garments) {
         await tx.media.add(record.media);
         await tx.garments.add(record.garment);

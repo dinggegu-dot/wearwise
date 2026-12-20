@@ -140,3 +140,37 @@ test('静态网站加载固定 BiRefNet 模型，白底图片保存后刷新仍�
     return Array.from(context.getImageData(0, 0, 1, 1).data.slice(0, 3));
   })).every(channel => channel > 248)).toBe(true);
 });
+
+test('首次素材离线，恢复后原位补齐实拍图，并支持只有参考图的推荐', async ({ page }) => {
+  const asset = '**/demo/catalog/wardrobe/*.jpg';
+  await page.route(asset, route => route.abort());
+  await page.goto('/wearwise/');
+  await expect(page.getByText('12 件衣物')).toBeVisible();
+  const media = () => page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const req = indexedDB.open('wearwise-demo-v1');
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    try {
+      return await new Promise<{ id: string; type: string }[]>((resolve, reject) => {
+        const req = db.transaction('media').objectStore('media').getAll();
+        req.onsuccess = () => resolve(req.result.map(({ id, blob }) => ({ id, type: blob.type })));
+        req.onerror = () => reject(req.error);
+      });
+    } finally { db.close(); }
+  });
+  const before = await media();
+  expect(before.filter(m => m.type === 'image/svg+xml')).toHaveLength(12);
+  await page.unroute(asset);
+  await page.reload();
+  await expect(page.getByText('12 件衣物')).toBeVisible();
+  expect(await media()).toEqual(before.map(({ id }) => ({ id, type: 'image/jpeg' })));
+  await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '穿搭推荐' }).click();
+  await page.getByRole('checkbox', { name: '本次喜好' }).check();
+  await expect(page.getByText(/仅在本机提取参考图/)).toBeVisible();
+  await page.locator('.condition-upload input').setInputFiles('tests/fixtures/synthetic-shirt.jpg');
+  await expect(page.getByAltText('本次喜好参考图')).toBeVisible();
+  await page.getByRole('button', { name: '生成穿搭', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '当前穿搭' })).toBeVisible();
+});

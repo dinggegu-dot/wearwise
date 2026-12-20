@@ -5,11 +5,8 @@
  * 名称、分类标签与可编辑中文分析（末尾给出明确的“我喜欢……”草稿，便于用户修改后自动沉淀至「我的偏好 → 灵感归纳」）。
  */
 import type { InspirationInput, InspirationTag } from '@/modules/inspiration';
-import { DEMO_INSPIRATION_SAMPLES, demoAssetUrl } from '@/modules/demo';
-
-export const SAMPLE_INSPIRATION_PATH = demoAssetUrl(DEMO_INSPIRATION_SAMPLES[0].assetPath);
-
-export const SAMPLE_INSPIRATION_PRESET: InspirationInput = DEMO_INSPIRATION_SAMPLES[0].preset;
+import { findDemoInspiration } from '@/modules/demo';
+import { sampleImageRGB } from '@/modules/media/sample-image';
 
 interface ColorProfile {
   paletteLabel: string;
@@ -57,38 +54,6 @@ function classifyPixels(r: number, g: number, b: number): ColorProfile {
   };
 }
 
-async function sampleImageProfile(file: Blob): Promise<ColorProfile> {
-  if (typeof document === 'undefined' || typeof createImageBitmap === 'undefined') {
-    return classifyPixels(185, 174, 158);
-  }
-  try {
-    const bitmap = await createImageBitmap(file);
-    try {
-      const canvas = document.createElement('canvas');
-      canvas.width = 24;
-      canvas.height = 24;
-      const ctx = canvas.getContext('2d', { willReadFrequently: true });
-      if (!ctx) return classifyPixels(185, 174, 158);
-      ctx.drawImage(bitmap, 0, 0, 24, 24);
-      const { data } = ctx.getImageData(0, 0, 24, 24);
-      let r = 0, g = 0, b = 0, count = 0;
-      for (let i = 0; i < data.length; i += 4) {
-        if (data[i + 3] < 128) continue;
-        r += data[i];
-        g += data[i + 1];
-        b += data[i + 2];
-        count++;
-      }
-      if (!count) return classifyPixels(185, 174, 158);
-      return classifyPixels(r / count, g / count, b / count);
-    } finally {
-      bitmap.close();
-    }
-  } catch {
-    return classifyPixels(185, 174, 158);
-  }
-}
-
 /**
  * 对任意上传图片做本地免 Key 分析（含示例灵感快捷预设）。
  */
@@ -97,8 +62,7 @@ export async function analyzeInspirationLocally(
   signal?: AbortSignal
 ): Promise<InspirationInput> {
   if (signal?.aborted) throw new DOMException('已取消', 'AbortError');
-  const filename = file instanceof File ? file.name.toLowerCase() : '';
-  const matchedSample = DEMO_INSPIRATION_SAMPLES.find(sample => filename.includes(sample.filename.toLowerCase()));
+  const matchedSample = findDemoInspiration(file);
   if (matchedSample) {
     return {
       name: matchedSample.preset.name,
@@ -106,15 +70,8 @@ export async function analyzeInspirationLocally(
       analysis: matchedSample.preset.analysis
     };
   }
-  if (filename.includes('wearwise-sample-inspiration')) {
-    return {
-      name: SAMPLE_INSPIRATION_PRESET.name,
-      tags: SAMPLE_INSPIRATION_PRESET.tags.map(t => ({ ...t })),
-      analysis: SAMPLE_INSPIRATION_PRESET.analysis
-    };
-  }
 
-  const profile = await sampleImageProfile(file);
+  const profile = classifyPixels(...await sampleImageRGB(file));
   if (signal?.aborted) throw new DOMException('已取消', 'AbortError');
 
   const tags: InspirationTag[] = [
