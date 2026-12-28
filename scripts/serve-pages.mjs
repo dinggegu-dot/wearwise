@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { gzipSync } from 'node:zlib';
 import { createReadStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import { readFile, stat } from 'node:fs/promises';
@@ -53,6 +54,13 @@ createServer(async (req,res) => {
     let content = await readFile(file);
     if (study && extname(file)==='.html') {
       content=Buffer.from(content.toString().replace('<head>','<head><meta name="wearwise-study" content="local">'));
+    }
+    // 限速对比时模拟静态托管站的文本压缩，不改变视频 Range 和其他二进制资源。
+    if (process.argv.includes('--gzip') && /\.(html|js|css|txt|json|svg)$/.test(file) &&
+        /\bgzip\b/.test(req.headers['accept-encoding'] ?? '')) {
+      content = gzipSync(content);
+      res.setHeader('Content-Encoding','gzip');
+      res.setHeader('Vary','Accept-Encoding');
     }
     res.writeHead(200,{'Content-Type':mime[extname(file)] || 'application/octet-stream'}).end(content);
   } catch { if (!res.headersSent && !res.destroyed) res.writeHead(404).end('Not found'); }
