@@ -400,7 +400,7 @@ export const DEMO_INSPIRATION_SAMPLES: readonly DemoInspirationSample[] = [
 export async function loadDemoAssetBlob(relativePath: string, fallbackCategory = 'top', fallbackColor = '白色'): Promise<Blob> {
   if (typeof window !== 'undefined' && typeof fetch === 'function') {
     try {
-      const response = await fetch(demoAssetUrl(relativePath));
+      const response = await fetch(demoAssetUrl(relativePath), {signal:AbortSignal.timeout(8000)});
       if (response.ok) {
         const blob = await response.blob();
         if (blob.size > 0 && blob.type === 'image/jpeg') return blob;
@@ -422,6 +422,7 @@ export interface DemoSeedPayload {
 }
 
 export interface DemoStore {
+  ready?():Promise<boolean>;
   seed(payload: DemoSeedPayload, reset: boolean): Promise<void>;
 }
 
@@ -444,6 +445,8 @@ export class DemoService {
   constructor(private readonly store: DemoStore) {}
 
   async seed(reset = false) {
+    // 当前版本的原始素材齐备时，直接使用本机衣橱。旧库或离线线稿仍走事务内的增量修复。
+    if (!reset && await this.store.ready?.()) return;
     const now = new Date().toISOString();
     const today = beijingDate(now);
 

@@ -16,6 +16,20 @@ export function seasonCases(pages:boolean) {
     await page.goto(base+'/'+path+(path && pages?'/':''));
   }
 
+  test('本机素材齐备后刷新首页不再批量取图，仍可看到实穿统计',async({page})=>{
+    const loads:string[]=[];
+    page.on('request',r=>{
+      if (r.resourceType()==='fetch' && r.url().includes('/demo/catalog/')) loads.push(r.url());
+    });
+    await open(page);
+    await expect(page.locator('.wear-digest')).toContainText('记了 8 天');
+    expect(new Set(loads).size).toBe(13);
+    expect(loads).toHaveLength(13);
+    await page.reload();
+    await expect(page.locator('.wear-digest')).toContainText('记了 8 天');
+    expect(loads).toHaveLength(13);
+  });
+
   test('60 秒影片按需加载，能跳到四季并按 Esc 返回播放入口',async({page})=>{
     const videos:string[]=[];
     page.on('request',r=>{ if (r.url().includes('.mp4')) videos.push(r.url()); });

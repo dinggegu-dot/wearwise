@@ -8,7 +8,7 @@ import type { Inspiration } from '@/modules/inspiration';
 import type { Preference } from '@/modules/preferences';
 import type { OutfitResult } from '@/modules/session/schema';
 import { illustration, type DemoSeedPayload } from '@/modules/demo';
-import { DexieUnitOfWork } from '@/shared/infrastructure/unit-of-work';
+import { DexieUnitOfWork, isDemoDatabase } from '@/shared/infrastructure/unit-of-work';
 import { beijingDate, beijingMidnight } from '@/shared/domain/beijing-date';
 import { MAX_NOTE_LENGTH, MAX_OTHER_NOTES, MAX_TAGS, mapTag, resolveTags } from '@/shared/domain/tags';
 import { stateKeys } from '@/modules/session/schema';
@@ -303,8 +303,15 @@ export const DEMO_SEED_VERSION = 3;
 export class DexieDemoStore {
   private readonly uow: DexieUnitOfWork;
   constructor(private readonly db: WearWiseDatabase) { this.uow = new DexieUnitOfWork(db); }
+  async ready() {
+    if (!isDemoDatabase(this.db.name)) throw new Error('仅可初始化示例衣橱');
+    const [version,assets] = await this.db.meta.bulkGet(['demoSeedVersion','demoAssetsVersion']);
+    return version?.value===DEMO_SEED_VERSION && assets?.value===DEMO_SEED_VERSION;
+  }
   async seed(payload: DemoSeedPayload | { garment: Garment; media: Media }[], reset: boolean) {
     const normalized: DemoSeedPayload = Array.isArray(payload) ? { garments: payload } : payload;
+    const complete = normalized.garments.length>0 &&
+      [...normalized.garments,...(normalized.inspirations??[])].every(({media})=>media.blob.type==='image/jpeg');
     await this.uow.write('demo', async tx => {
       if (tx.mode !== 'demo') throw new Error('仅可初始化示例衣橱');
       const oldRevision = Number((await tx.meta.get('wardrobeRevision'))?.value ?? 0);
@@ -327,6 +334,8 @@ export class DexieDemoStore {
         return;
       }
       if (!reset && currentVersion === DEMO_SEED_VERSION) {
+        // 素材就绪标记与修复同一事务提交，部分下载或失败回滚后下次仍会修复。
+        if (complete) await tx.meta.put({key:'demoAssetsVersion',value:DEMO_SEED_VERSION});
         // 保留媒体 ID，避免重建示例库导致用户数据和历史搭配丢失。
         const candidates: { id: string; fresh: Blob; fallback: Blob }[] = [];
         const [garments, inspirations] = await Promise.all([tx.garments.list(), this.db.inspirations.toArray()]);
@@ -389,6 +398,7 @@ export class DexieDemoStore {
       await this.db.state.put(nextWearRevision());
       await tx.meta.put({ key: 'wardrobeRevision', value: oldRevision + 1 });
       await tx.meta.put({ key: 'demoSeedVersion', value: DEMO_SEED_VERSION });
+      if (complete) await tx.meta.put({key:'demoAssetsVersion',value:DEMO_SEED_VERSION});
       await tx.meta.remove('activeBatch');
     });
   }

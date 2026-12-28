@@ -2,7 +2,7 @@
 import type { RecommendationEngine } from '@/modules/recommendation/ai-client';
 import { Settings2 } from 'lucide-react';
 import { SharedWeatherProvider } from '@/modules/weather/ui/shared-weather';
-import { createContext, useContext, useEffect, useState } from 'react';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { createServices, type Mode } from '@/composition';
 import {
   clearByokConfig,
@@ -20,6 +20,7 @@ export function useMode() { const value = useContext(ModeContext); if (!value) t
 const IS_STATIC_PAGES = process.env.NEXT_PUBLIC_RUNTIME_TARGET === 'pages';
 
 export function ModeProvider({children}:{children:React.ReactNode}) {
+  const startup = useRef<Promise<void> | null>(null);
   const [mode,setMode] = useState<Mode | null>(null);
   const [loading,setLoading] = useState(true);
   const [working,setWorking] = useState(false);
@@ -102,9 +103,20 @@ export function ModeProvider({children}:{children:React.ReactNode}) {
     // GitHub Pages 在线体验版默认首访自动进入示例衣橱，打开即玩；本机完整服务保持默认进入真实衣橱。
     const initial: Mode = stored === 'demo' ? 'demo' : stored === 'real' ? 'real' : (IS_STATIC_PAGES ? 'demo' : 'real');
     if (initial === 'demo') {
-      const services = createServices('demo');
-      services.demo.seed().then(() => setMode('demo')).catch(() => { setMode('real'); setError('示例衣橱准备失败，请重试。'); }).finally(() => { services.dispose(); setLoading(false); });
-    } else { setMode('real'); setLoading(false); }
+      // 严格模式可能重复挂载 effect。只启动一次初始化，已卸载的订阅不再回写页面。
+      let active=true;
+      if (!startup.current) {
+        const services = createServices('demo');
+        startup.current=services.demo.seed().finally(()=>services.dispose());
+      }
+      void startup.current.then(()=>{
+        if (active) setMode('demo');
+      }).catch(()=>{
+        if (active) { setMode('real'); setError('示例衣橱准备失败，请重试。'); }
+      }).finally(()=>{ if (active) setLoading(false); });
+      return ()=>{ active=false; };
+    }
+    setMode('real'); setLoading(false);
   }, []);
 
   if (loading) return <p role="status">正在准备衣橱…</p>;

@@ -48,6 +48,21 @@ describe('示例数据库',()=>{
 });
 
 describe('示例素材恢复', () => {
+  it('首次素材齐备后重开不重复请求，重置仍加载素材',async()=>{
+    const {db,demo}=setup();
+    vi.stubGlobal('window',{});
+    const network = vi.fn(async()=>new Response(new Blob(['demo'],{type:'image/jpeg'})));
+    vi.stubGlobal('fetch',network);
+    await demo.seed();
+    expect(network).toHaveBeenCalledTimes(13);
+    const existing=await db.garments.toCollection().primaryKeys();
+    await demo.seed();
+    expect(network).toHaveBeenCalledTimes(13);
+    expect(await db.garments.toCollection().primaryKeys()).toEqual(existing);
+    await demo.seed(true);
+    expect(network).toHaveBeenCalledTimes(26);
+    expect(await db.garments.toCollection().primaryKeys()).not.toEqual(existing);
+  });
   it.each([1, 13])('首次失败 %i 张时，重试只修复内置线稿', async failures => {
     const { db, demo } = setup();
     let remaining = failures;

@@ -11,6 +11,7 @@ import type { DemoRound2Seed, TransactionContext, UnitOfWork, WriteScope } from 
 const metaSchemas = {
   wardrobeRevision:z.number().int().nonnegative().safe(),
   demoSeedVersion:z.number().int().positive().safe(),
+  demoAssetsVersion:z.number().int().positive().safe(),
   activeBatch:z.object({batchId:z.string().min(1),city:z.enum(['深圳','广州','上海','北京','成都','杭州']),style:z.enum(['日常休闲','简约通勤']),weatherFingerprint:z.string().min(1),wardrobeRevision:z.number().int().nonnegative().safe()}).strict()
 };
 function checkMeta(key:string, value?:unknown) {
