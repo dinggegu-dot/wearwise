@@ -5,8 +5,10 @@ import { looks, matchPiece, piecesFor, seasons } from '@/modules/demo/seasons';
 import { completeOutfit } from '@/modules/recommendation/choices';
 import { recommendLocally } from '@/modules/recommendation/local-smart-engine';
 import { DexieDemoStore, WearWiseDatabase } from '@/shared/infrastructure/database';
+import { DexieSessionStore } from '@/shared/infrastructure/round2-stores';
 import { WearLog } from '@/shared/infrastructure/wear-log';
-import { dayPrefix } from '@/modules/wear-log';
+import { dayPrefix, outfitsFromHistory, type WearDay } from '@/modules/wear-log';
+import { defaultSettingsDraft, snapshotOf } from '@/modules/session';
 import { testGarment } from '../fixtures/recommendation';
 
 const open:WearWiseDatabase[]=[];
@@ -96,4 +98,71 @@ it('v1 仅剩偏好也不能被当作空库覆盖',async()=>{
   const before=await db.preferences.toArray();
   await demo.seed();
   expect(await db.preferences.toArray()).toEqual(before);
+});
+
+it('从实穿带入按位置对齐，换过鞋取最终那双，当前改名生效，计划、跳过和未来都不展示',async()=>{
+  const {log,wardrobe}=await sample();
+  const {today,recent}=await log.overview();
+  const slots=piecesFor(looks[0]).map(g=>g.category);
+  const day=recent.find(d=>d.choice.snapshots.length===4)!;
+  const old=day.choice.snapshots.find(g=>g.category==='shoes')!;
+  const shoes=wardrobe.find(g=>g.category==='shoes'&&g.id!==old.id)!;
+  const change:WearDay={...day,status:'changed',change:{fromId:old.id,to:snapshotOf(shoes)}};
+  const changed=wardrobe.map(g=>g.id===shoes.id?{...g,name:'改过名的鞋',revision:g.revision+1}:g);
+  const result=outfitsFromHistory([{...day,status:'planned'},{...day,status:'skipped'},
+    {...day,date:'9999-12-31'},change],today,changed,slots);
+  expect(result).toHaveLength(1);
+  expect(result[0].garments.map(g=>g.category)).toEqual(slots);
+  expect(result[0].garments.map(g=>g.name)).toContain('改过名的鞋');
+  expect(result[0].garments.map(g=>g.id)).not.toContain(old.id);
+  expect(outfitsFromHistory([change],today,wardrobe,slots)[0].key).not.toEqual(result[0].key);
+  expect(outfitsFromHistory([{...change,revision:2}],today,changed,slots)[0].key).not.toEqual(result[0].key);
+  expect(outfitsFromHistory([...Array(30).fill({...day,status:'planned'}),change],today,wardrobe,slots)).toEqual([]);
+});
+
+it('不跨衣橱、不按同名补齐，不丢外套。删除、改类与暂停后不能带入，恢复日当天可以',async()=>{
+  const {log,wardrobe}=await sample();
+  const {today,recent}=await log.overview();
+  const layered=recent.find(d=>d.choice.snapshots.length===4)!;
+  const light=recent.find(d=>d.choice.snapshots.length===3)!;
+  const slots=piecesFor(looks[0]).map(g=>g.category);
+  const summer=piecesFor(looks[2]).map(g=>g.category);
+  const original=wardrobe.find(g=>g.category==='outerwear'&&layered.choice.garmentIds.includes(g.id))!;
+  const others=wardrobe.filter(g=>g.id!==original.id);
+  const since=new Date().toISOString();
+  expect(outfitsFromHistory([layered],today,wardrobe,summer)).toEqual([]);
+  expect(outfitsFromHistory([light],today,wardrobe,slots)).toEqual([]);
+  expect(outfitsFromHistory([light],today,wardrobe,summer)).toHaveLength(1);
+  expect(outfitsFromHistory([layered],today,[],slots)).toEqual([]);
+  for(const altered of [{...original,id:'other'},{...original,deletedAt:since},{...original,category:'top' as const},
+    {...original,pause:{since,resumeOn:null}},{...original,pause:{since,resumeOn:'9999-12-31'}}]) {
+    expect(outfitsFromHistory([layered],today,[...others,altered],slots)).toEqual([]);
+  }
+  expect(outfitsFromHistory([layered],today,[...others,{...original,pause:{since,resumeOn:today}}],slots)).toHaveLength(1);
+});
+
+it('确认后再验证实穿来源与衣物版本，过期时不写草稿或今天，失败回滚所有变更',async()=>{
+  const {log,wardrobe,db}=await sample();
+  const {today,recent}=await log.overview();
+  const slots=piecesFor(looks[0]).map(g=>g.category);
+  const source=outfitsFromHistory(recent,today,wardrobe,slots)[0];
+  const selected=source.garments;
+  const store=new DexieSessionStore(db);
+  const saved=await store.getSettingsDraft();
+  const draft={...defaultSettingsDraft(),selection:{keep:selected.map(g=>g.id),avoid:[],avoidCategories:[]}};
+  const saveDraft=()=>store.saveSettingsDraft(draft,saved);
+  const record=()=>log.record(today,selected);
+  await expect(log.commitFitting(selected,source,async()=>{
+    await saveDraft(); await record(); throw new Error('模拟失败');
+  })).rejects.toThrow('模拟失败');
+  expect(await store.getSettingsDraft()).toEqual(saved);
+  expect(await log.get()).toBeUndefined();
+  await log.undo((await log.get(source.date))!);
+  await expect(log.commitFitting(selected,source,saveDraft)).rejects.toThrow('记录已更改');
+  await expect(log.commitFitting(selected,source,record)).rejects.toThrow('记录已更改');
+  expect(await store.getSettingsDraft()).toEqual(saved);
+  expect(await log.get()).toBeUndefined();
+  await db.garments.update(selected[0].id,{revision:selected[0].revision+1});
+  await expect(log.commitFitting(selected,undefined,saveDraft)).rejects.toThrow('衣橱有变化');
+  expect(await store.getSettingsDraft()).toEqual(saved);
 });
