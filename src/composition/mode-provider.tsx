@@ -19,10 +19,19 @@ export function useMode() { const value = useContext(ModeContext); if (!value) t
 
 const IS_STATIC_PAGES = process.env.NEXT_PUBLIC_RUNTIME_TARGET === 'pages';
 
+// 衣志本身可以独立阅读。只有试搭和写入操作依赖已准备好的衣橱。
+export function useReadyMode() { return useContext(ModeContext)?.mode; }
+
+// 头部和演示入口可先使用。挂载会访问数据库的页面前，必须确定模式并完成初始化。
+export function WardrobeReady({children, opening}:{children:React.ReactNode; opening?:React.ReactNode}) {
+  const mode = useContext(ModeContext);
+  if (mode) return children;
+  return opening ?? <p role="status">正在打开本机衣橱…</p>;
+}
+
 export function ModeProvider({children}:{children:React.ReactNode}) {
   const startup = useRef<Promise<void> | null>(null);
   const [mode,setMode] = useState<Mode | null>(null);
-  const [loading,setLoading] = useState(true);
   const [working,setWorking] = useState(false);
   const [locked,setLocked] = useState(false);
   const [generation,setGeneration] = useState(0);
@@ -92,6 +101,7 @@ export function ModeProvider({children}:{children:React.ReactNode}) {
         } finally { services.dispose(); }
       }
       try { localStorage.setItem('wearwise-mode',next); } catch { setError('模式偏好无法保存，重新打开时需要再次选择。'); }
+      if (IS_STATIC_PAGES && next === 'demo') delete document.documentElement.dataset.wwPrivate;
       setMode(next); setGeneration(value => value + 1);
     } catch { setError('示例衣橱准备失败，请重试。'); }
     finally { setWorking(false); }
@@ -112,33 +122,40 @@ export function ModeProvider({children}:{children:React.ReactNode}) {
       void startup.current.then(()=>{
         if (active) setMode('demo');
       }).catch(()=>{
-        if (active) { setMode('real'); setError('示例衣橱准备失败，请重试。'); }
-      }).finally(()=>{ if (active) setLoading(false); });
+        // 演示失败时保持只读，不能在演示者未选择的情况下显示个人衣橱。
+        if (active) setError('示例衣橱准备失败，请重试。');
+      });
       return ()=>{ active=false; };
     }
-    setMode('real'); setLoading(false);
+    setMode('real');
   }, []);
 
-  if (loading) return <p role="status">正在准备衣橱…</p>;
-  if (!mode) return null;
   const engine = IS_STATIC_PAGES ? byokActive ? 'byok' : 'device' : nodeEngine;
   return (
-    <ModeContext.Provider value={{mode,engine,backgroundOnline,recognitionOnline,setLocked}}>
+    <ModeContext.Provider value={mode && {mode,engine,backgroundOnline,recognitionOnline,setLocked}}>
       <div className="ww-mode"><div>
-        <span className="ww-privacy">{mode === 'demo' ? '示例模式 · 示例数据' : '真实衣橱 · 仅本浏览器保存'}</span>
-        <button disabled={working || locked} onClick={() => void choose(mode === 'real' ? 'demo' : 'real')}>
-          {mode === 'real' ? '切换示例模式' : '切换真实衣橱'}
-        </button>
-        {mode === 'demo' && (
-          <button disabled={working || locked} onClick={() => { if (window.confirm('确定重置示例衣橱吗？示例数据将恢复初始状态。')) void choose('demo',true); }}>
-            重置示例
+        {!mode && !error && <span className="ww-privacy" role="status">正在打开本机衣橱…</span>}
+        {!mode && error && <>
+          <span role="alert">{error}</span>
+          <button disabled={working} onClick={() => void choose('demo')}>重试示例</button>
+          <button disabled={working} onClick={() => void choose('real')}>打开真实衣橱</button>
+        </>}
+        {mode && <>
+          <span className="ww-privacy">{mode === 'demo' ? '示例模式 · 示例数据' : '真实衣橱 · 仅本浏览器保存'}</span>
+          <button disabled={working || locked} onClick={() => void choose(mode === 'real' ? 'demo' : 'real')}>
+            {mode === 'real' ? '切换示例模式' : '切换真实衣橱'}
           </button>
-        )}
-        {IS_STATIC_PAGES ? <button type="button" className="ww-engine" onClick={openByok}
-          aria-label={byokActive ? 'AI 引擎：OpenRouter 云端' : 'AI 引擎：免 Key 本地引擎'}>
-          <Settings2 size={15}/>{byokActive ? '云端' : '本地'}<span>推荐</span>
-        </button> : nodeEngine !== 'unknown' && <span className="ww-engine">{nodeEngine === 'local' ? '本机推荐' : '云端推荐'}</span>}
-        {error && <span role="alert">{error}</span>}
+          {mode === 'demo' && (
+            <button disabled={working || locked} onClick={() => { if (window.confirm('确定重置示例衣橱吗？示例数据将恢复初始状态。')) void choose('demo',true); }}>
+              重置示例
+            </button>
+          )}
+          {IS_STATIC_PAGES ? <button type="button" className="ww-engine" onClick={openByok}
+            aria-label={byokActive ? 'AI 引擎：OpenRouter 云端' : 'AI 引擎：免 Key 本地引擎'}>
+            <Settings2 size={15}/>{byokActive ? '云端' : '本地'}<span>推荐</span>
+          </button> : nodeEngine !== 'unknown' && <span className="ww-engine">{nodeEngine === 'local' ? '本机推荐' : '云端推荐'}</span>}
+          {error && <span role="alert">{error}</span>}
+        </>}
       </div></div>
 
       {IS_STATIC_PAGES && byokOpen && (
@@ -184,8 +201,8 @@ export function ModeProvider({children}:{children:React.ReactNode}) {
         </div>
       )}
 
-      <div key={`${mode}-${generation}`}>
-        <SharedWeatherProvider mode={mode}>{children}</SharedWeatherProvider>
+      <div key={generation}>
+        <SharedWeatherProvider mode={mode ?? (IS_STATIC_PAGES ? 'demo' : 'real')} paused={!mode}>{children}</SharedWeatherProvider>
       </div>
     </ModeContext.Provider>
   );

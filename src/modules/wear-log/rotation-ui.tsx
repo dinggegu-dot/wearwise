@@ -16,11 +16,12 @@ import { isIdle, rotationOptions, shiftDate, wearLabel, type RotationMode } from
 export type Services = ReturnType<typeof createServices>;
 type Overview = Awaited<ReturnType<Services['wearLog']['overview']>>;
 type Props = { services:Services };
-export function useWearOverview(services:Services) {
+export function useWearOverview(services:Services | undefined) {
   const [data,setData] = useState<Overview>();
   const [error,setError] = useState('');
   const [revision,retry] = useState(0);
   useEffect(() => {
+    if (!services) return;
     let active = true;
     const today = beijingDate();
     const handle = () => { if (today !== beijingDate()) retry(n=>n+1); };

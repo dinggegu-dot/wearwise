@@ -9,10 +9,12 @@ type LoadImage = (id: string) => Promise<Blob | undefined>;
 
 export function OutfitFlatLay({
   result,
-  load
+  load,
+  previews
 }: {
   result: OutfitResult;
   load: LoadImage;
+  previews?: ReadonlyMap<string, string>;
 }) {
   const snapshotMap = new Map(
     result.snapshots.map(item => [item.id, item])
@@ -51,6 +53,7 @@ export function OutfitFlatLay({
             <OutfitImage
               item={garment}
               load={load}
+              preview={previews?.get(garment.imageId)}
             />
           </div>
         ))}

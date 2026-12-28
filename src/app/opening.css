@@ -1,0 +1,23 @@
+/* 静态首屏只演示一套男装，真实衣橱回访者直接进入本机数据。 */
+.ww-private-loading, [data-ww-private] .ww-opening { display:none; }
+[data-ww-private] .ww-private-loading { display:block; }
+.ww-opening .cover-left { background:var(--opening-left) center 34% / cover; }
+.ww-opening .cover-right { background:var(--opening-right) center 8% / cover; }
+.ww-mode:has([role=alert])>div { flex-wrap:wrap; row-gap:0; }
+.ww-home .ww-canvas[data-opening=true] .outfit-img-loaded { animation:none; transition:none; }
+.main:has(.ww-opening) + .ww-footer { display:none; }
+.ww-opening .opening-pieces { margin:18px 0; color:var(--ww-ink); font:500 16px/1.8 var(--ww-serif); }
+.ww-opening .opening-note { border-top:1px solid var(--ww-line); padding-top:18px; color:var(--ww-muted); font-size:14px; line-height:1.7; }
+
+/* 笔记本首屏同时保留衣志与完整的三件搭配，手机沿用原有竖排。 */
+@media (min-width:761px) {
+  .ww-home .journal-cover:not(.is-compact) { height:clamp(174px,24svh,310px); }
+  .ww-home .cover-title { padding:12px; }
+  .ww-home .cover-title strong { font-size:clamp(32px,4.9svh,50px); margin:6px 0 4px .12em; }
+  .ww-home .cover-link { margin-top:clamp(8px,1.2svh,18px); }
+  .ww-home .ww-home-title { padding:18px 0 16px; }
+  .ww-home:has(.journal-cover:not(.is-compact)) .ww-look .outfit-flatlay-stage {
+    aspect-ratio:1.18;
+    max-width:clamp(304px,calc(88svh - 356px),100%);
+  }
+}
