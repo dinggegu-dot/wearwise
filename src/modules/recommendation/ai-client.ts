@@ -1,4 +1,5 @@
 
+import { addEvidence, type WearProfile } from '@/modules/wear-log/analysis';
 import type { Garment, Category } from '@/modules/wardrobe';
 import type { WeatherSnapshot, GarmentSnapshot } from '@/modules/session/schema';
 import { getByokConfig, callByokRecommendation } from '@/shared/infrastructure/byok-openrouter';
@@ -16,6 +17,7 @@ export interface AIRecommendationConditions {
   outfitFeedback?: Array<{ garmentIds: string[]; choice: 'like' | 'dislike' }>;
   selection?: Selection;
   walking?: WalkingNote[];
+  rotation?: WearProfile;
   referenceTones?: string[];
   weather?: WeatherSnapshot;
   preference?: {
@@ -323,7 +325,7 @@ export async function requestAIRecommendation(
           throw new AIRecommendationClientError('INVALID_API_RESPONSE', '云端模型返回格式不正确。', false);
         }
         plan.validate(result.garmentIds);
-        return result;
+        return addEvidence(result,plan.eligible,plan.modelConditions.rotation,prepared.conditions.weather?.apparentTemperature);
       } catch (error) {
         if (isAbortError(error)) throw error;
         if (error instanceof AIRecommendationClientError) throw error;

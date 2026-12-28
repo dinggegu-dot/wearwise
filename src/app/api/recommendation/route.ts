@@ -1,3 +1,4 @@
+import { profileSchema, modelRotation, addEvidence } from '@/modules/wear-log/analysis';
 import { z } from 'zod';
 import { AIError, aiAvailable, recommend } from '@/modules/recognition/infrastructure/ai-provider';
 import {
@@ -23,6 +24,7 @@ const conditionsSchema = z.object({
   selection: selectionSchema.optional(),
   referenceTones: z.array(z.enum(['黑色','白色','深灰色','灰色','黄色','橙色','青色','绿色','紫色','红色','蓝色'])).min(1).max(6).optional(),
   walking: z.array(walkingSchema).max(200).optional(),
+  rotation: profileSchema.optional(),
   memory: z.array(text(560)).max(100).optional(),
   outfitFeedback: z.array(z.object({
     garmentIds:z.array(text(100)).min(2).max(4), choice:z.enum(['like','dislike'])
@@ -188,7 +190,7 @@ export async function POST(request: Request) {
       wardrobe: modelWardrobe,
       knowledge,
       conditions: {
-        ...modelConditions,
+        ...modelRotation(modelConditions,plan.eligible,conditions.weather?.apparentTemperature),
         ...(parsed.data.seen?.length && { seen: parsed.data.seen.slice(-30) })
       },
       operation: operation?.kind === 'swap-item' && operation.keptGarments ? {
@@ -203,7 +205,7 @@ export async function POST(request: Request) {
     request.signal.throwIfAborted();
     plan.validate(result.garmentIds);
     record('OK');
-    return Response.json({ ok: true, data: { ...result, knowledgeVersion: knowledge.version }, requestId });
+    return Response.json({ ok: true, data: { ...addEvidence(result,plan.eligible,plan.modelConditions.rotation,conditions.weather?.apparentTemperature), knowledgeVersion: knowledge.version }, requestId });
   } catch (e) {
     if (request.signal.aborted) return fail('CANCELED', '推荐已取消。', 499, false);
     if (e instanceof AIError) {

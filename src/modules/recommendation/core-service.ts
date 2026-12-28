@@ -1,3 +1,4 @@
+import type { WearProfile } from '@/modules/wear-log/analysis';
 import { beijingDate } from '@/shared/domain/beijing-date';
 
 import type { Garment } from '@/modules/wardrobe';
@@ -106,6 +107,7 @@ export interface RecommendationCoreDependencies {
   weather: WeatherProvider;
   now?: () => Date;
   walkingNotes?: () => Promise<WalkingNote[]>;
+  wearProfile?: (garments:Garment[]) => Promise<WearProfile|undefined>;
   /** 仅示例模式允许示例天气。 */
   allowExampleWeather?: boolean;
 }
@@ -173,10 +175,12 @@ export class RecommendationCoreService {
   private readonly weather: WeatherProvider;
   private readonly now: () => Date;
   private readonly allowExampleWeather: boolean;
+  private readonly wearProfile?: RecommendationCoreDependencies['wearProfile'];
   private readonly walkingNotes?: () => Promise<WalkingNote[]>;
 
   constructor(dependencies: RecommendationCoreDependencies) {
     this.walkingNotes = dependencies.walkingNotes;
+    this.wearProfile = dependencies.wearProfile;
     this.session = dependencies.session;
     this.wardrobe = dependencies.wardrobe;
     this.weather = dependencies.weather;
@@ -215,12 +219,23 @@ export class RecommendationCoreService {
       if (ratings.size) conditions.outfitFeedback = [...ratings.values()].map(({garmentIds,choice}) => ({garmentIds,choice}));
     }
     if (feedback.length) conditions.feedback = feedback.slice(-30).map(({ choice, reason }) => ({ choice, reason }));
+    if (applied.memory && this.wearProfile) {
+      const profile = await this.wearProfile(candidates);
+      if (profile) conditions.rotation = profile;
+    }
     if (applied.memory && this.walkingNotes && walkingRelevant(conditions)) {
       const shoes = new Set(candidates.filter(item => item.category === 'shoes').map(item => item.id));
       const notes = (await this.walkingNotes()).filter(note => shoes.has(note.id));
       if (notes.length) conditions.walking = notes;
     }
     return conditions;
+  }
+
+  private async checkWear(conditions:AIRecommendationConditions, candidates:Garment[], enabled:boolean) {
+    if (!enabled || !this.wearProfile) return;
+    if (JSON.stringify(conditions.rotation) !== JSON.stringify(await this.wearProfile(candidates))) {
+      throw new RecommendationCoreError('WEAR_CHANGED','穿着记录或轮换方式已变化，请重新生成。');
+    }
   }
 
   private async requireOutfitImages(items: Array<Pick<Garment, 'imageId'> | undefined>) {
@@ -363,6 +378,7 @@ export class RecommendationCoreService {
 
     options.signal?.throwIfAborted();
 
+    await this.checkWear(conditions,candidates,applied.memory);
     // 8. 再次检查设置，避免生成期间用户修改条件。
     const latestDraft = await this.session.getSettingsDraft();
 
@@ -532,6 +548,7 @@ export class RecommendationCoreService {
 
     options.signal?.throwIfAborted();
 
+    await this.checkWear(conditions,liveCandidates,applied.memory);
     // 6. AI 返回后重新读取当前可用衣橱。
     const latestCandidates = await this.wardrobe.candidates(this.now());
 
@@ -748,6 +765,7 @@ export class RecommendationCoreService {
 
     options.signal?.throwIfAborted();
 
+    await this.checkWear(conditions,candidates,applied.memory);
     // 7. 检查返回结果必须恰好替换一件衣物。
     if (
       aiResult.garmentIds.length !== current.garmentIds.length ||
@@ -915,6 +933,7 @@ export class RecommendationCoreService {
     }, { signal: options.signal, ...(options.expectedEngine && { expectedEngine:options.expectedEngine }), source: 'home' });
     options.signal?.throwIfAborted();
 
+    await this.checkWear(conditions,candidates,true);
     const latest = new Map((await this.wardrobe.candidates(this.now())).map(item => [item.id, item]));
     const retained = new Map(keptGarments.map(item => [item.id, item]));
     if (target) {

@@ -63,6 +63,7 @@ export function createServices(mode: Mode) {
             wardrobe,
             weather,
             walkingNotes: () => wearLog.notes(),
+            wearProfile: (garments) => wearLog.profile(garments),
             allowExampleWeather: mode === 'demo'
         }),
         recognition: new RecognitionService(mode === 'demo' || process.env.NEXT_PUBLIC_RUNTIME_TARGET === 'pages' ? new UnavailableRecognitionProvider() : new HttpRecognitionProvider()),

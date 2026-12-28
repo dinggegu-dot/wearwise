@@ -22,7 +22,8 @@ async function seed() {
   await session.saveSettingsDraft({ ...(await session.getSettingsDraft()), weather:false,
     preference: { enabled:true, text:'temporary-draft', styleTags:[], imageIds:[reference] } });
   const round = await session.commitNewRound({ weather:null, result: { garmentIds:ids,reason:'今天' } });
-  await log.choose(round.currentResultId);
+  await log.mark((await log.choose(round.currentResultId))!,'worn');
+  await log.setRotation('rediscover');
   await session.saveFeedback({ expectedRoundId:round.roundId,resultId:round.currentResultId,scope:'permanent',choice:'like',reason:'简约' });
   await session.saveFeedbackDraft({ roundId:round.roundId,resultId:round.currentResultId,scope:'once',choice:'dislike',reason:'private-unsent' });
   await source.inspiration.create({name:'一张图',analysis:'配色',tags:[]}, new Blob([readFileSync('tests/fixtures/synthetic-shirt.jpg')], {type:'image/jpeg'}));
@@ -43,6 +44,8 @@ it('本机备份预览不写入，恢复图片、偏好、穿着记录和鞋履�
   expect(await target.db.media.count()).toBe(4);
   const log = new WearLog(target.db);
   expect((await log.get())?.choice.garmentIds).toEqual(ids);
+  expect(await log.rotation()).toBe('rediscover');
+  expect(await target.db.wearEntries.count()).toBe(3);
   expect((await log.notes())[0]).toEqual({id:ids[2],fit:'comfortable'});
   expect((await target.preferences.listActive())[0].feedback?.outfit.garmentIds).toEqual(ids);
   await expect(backup.restore(file)).rejects.toThrow(/已有/);

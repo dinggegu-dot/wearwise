@@ -1,3 +1,5 @@
+import { dayPrefix, daySchema, confirmedEntries } from '@/modules/wear-log';
+import type { WearEntry } from '@/modules/wear-log/analysis';
 import Dexie, { type Table, type Transaction } from 'dexie';
 import { garmentSchema, UNCERTAIN, type Garment, type GarmentPatch, type Media, type Pause, type WardrobeRepository, type MediaRepository } from '@/modules/wardrobe';
 import type { Feedback, FeedbackChoice, FeedbackRepository } from '@/modules/feedback';
@@ -18,6 +20,7 @@ export interface StateRecord { key: string; value: unknown }
  * v1 衣物/图片/旧反馈/旧推荐；v2 增加 meta、推荐批次与修订号；
  * v3（第 2 轮）衣物增加版型/描述/暂停/软删除，去掉上传原图；新增灵感、长期偏好、搭配结果与推荐过程状态。
  * v4（标签投票）衣物风格改为固定词表 + “其他”说明，新增场景标签；推荐页本次喜好增加风格标签，本次场景分为固定选项与自填。
+ * v5 从原始日记派生按单品、日期的实穿索引。计划和跳过不入索引，原快照原样保留。
  */
 export class WearWiseDatabase extends Dexie {
   garments!: Table<Garment, string>;
@@ -29,6 +32,7 @@ export class WearWiseDatabase extends Dexie {
   preferences!: Table<Preference, string>;
   results!: Table<OutfitResult, string>;
   state!: Table<StateRecord, string>;
+  wearEntries!: Table<WearEntry,[string,string]>;
   constructor(name: string) {
     super(name);
     this.version(1).stores({ garments: 'id, category', media: 'id', feedback: 'outfitId', outfits: 'id, createdAt' });
@@ -44,6 +48,15 @@ export class WearWiseDatabase extends Dexie {
       garments: 'id, category', media: 'id', feedback: 'outfitId', outfits: 'id, batchId, createdAt', meta: 'key',
       inspirations: 'id, createdAt', preferences: 'id, group', results: 'id, surface, roundId', state: 'key'
     }).upgrade(migrateToV4);
+    this.version(5).stores({ wearEntries: '[garmentId+date], date, garmentId' }).upgrade(async tx => {
+      const rows = await tx.table('state').where('key').startsWith(dayPrefix).toArray();
+      const entries = rows.flatMap(row => {
+        const parsed = daySchema.safeParse(row.value);
+        // 旧库的损坏行仍保留供恢复，绝不让其冒充另一日的穿着。
+        return parsed.success && row.key === dayPrefix + parsed.data.date ? confirmedEntries(parsed.data) : [];
+      });
+      await tx.table('wearEntries').bulkAdd(entries);
+    });
   }
 }
 

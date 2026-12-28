@@ -4,7 +4,8 @@ import { inspirationSchema } from '@/modules/inspiration';
 import { summarizeInspirations } from '@/modules/inspiration/summaries';
 import { preferenceSchema } from '@/modules/preferences';
 import { garmentSchema, categories, type Media } from '@/modules/wardrobe';
-import { daySchema, savedImages } from '@/modules/wear-log';
+import { modeSchema, rotationSetting } from '@/modules/wear-log/analysis';
+import { daySchema, savedImages, confirmedEntries } from '@/modules/wear-log';
 import { combinationKey, walkingSchema } from '@/modules/recommendation/choices';
 import { illustration } from '@/modules/demo';
 import { dayPrefix, walkPrefix } from './wear-log';
@@ -21,6 +22,7 @@ const manifestSchema = z.object({
   inspirations: z.array(inspirationSchema).max(3000),
   preferences: z.array(preferenceSchema).max(10000),
   days: z.array(daySchema).max(10000),
+  rotation: modeSchema.optional(),
   notes: z.array(walkingSchema).max(3000),
   images: z.array(z.object({
     id: z.string().min(1).max(200),
@@ -107,7 +109,8 @@ export class WardrobeBackup {
       const shoes = new Set(garments.filter(g => g.category === 'shoes').map(g => g.id));
       const notes = (await this.db.state.where('key').startsWith(walkPrefix).toArray())
         .map(row => walkingSchema.parse(row.value)).filter(n => shoes.has(n.id));
-      const records = { garments, inspirations, preferences, days, notes };
+      const rotation = (await this.db.state.get(rotationSetting))?.value;
+      const records = { garments, inspirations, preferences, days, notes, ...(rotation && typeof rotation === 'string' ? {rotation:modeSchema.parse(rotation)} : {}) };
       const media = await this.db.media.bulkGet([...imageIds(records)]);
       return { records, media };
     });
@@ -161,8 +164,8 @@ export class WardrobeBackup {
     // 复核原始文件，所有异步解码都在事务外完成。只在空库添加，任何冲突回滚全批。
     const { data, media } = await this.read(file);
     const db = this.db;
-    await db.transaction('rw', [...imageTables(db), db.meta, db.feedback], async () => {
-      for (const table of [db.garments, db.inspirations, db.preferences, db.results, db.feedback, db.outfits])
+    await db.transaction('rw', [...imageTables(db), db.wearEntries, db.meta, db.feedback], async () => {
+      for (const table of [db.garments, db.inspirations, db.preferences, db.results, db.feedback, db.outfits, db.wearEntries])
         if (await table.count()) throw new Error('这里已有衣橱或历史数据。请在空的浏览器资料中恢复，现有数据未改动。');
       if (await db.state.where('key').startsWith('wear.').count()) throw new Error('已有穿着记录，恢复已停止。');
       await db.media.bulkAdd(media);
@@ -181,6 +184,8 @@ export class WardrobeBackup {
         ...data.days.map(value => ({ key:dayPrefix + value.date, value })),
         ...data.notes.map(value => ({ key:walkPrefix + value.id, value }))
       ]);
+      await db.wearEntries.bulkAdd(data.days.flatMap(confirmedEntries));
+      if (data.rotation) await db.state.put({ key:rotationSetting, value:data.rotation });
       const version = await db.meta.get('wardrobeRevision');
       await db.meta.put({ key:'wardrobeRevision', value:Number(version?.value ?? 0) + 1 });
     });

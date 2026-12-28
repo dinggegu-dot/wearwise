@@ -223,6 +223,16 @@ export function planChoices(input: AIRecommendationInput) {
     if (relevant.length) modelConditions.outfitFeedback = relevant;
     else delete modelConditions.outfitFeedback;
   }
+  if (conditions.rotation) {
+    const {items, pairs, mode} = conditions.rotation;
+    if (items.some(s => !wardrobe.some(g=>g.id === s.id))) throw new ChoiceError('穿着统计与候选衣橱不匹配，请刷新。');
+    const ids = new Set(eligible.map(g=>g.id));
+    const filtered = items.filter(s => ids.has(s.id));
+    if (filtered.length) modelConditions.rotation = {
+      mode, items:filtered, pairs:pairs.filter(p=>ids.has(p.a) && ids.has(p.b))
+    };
+    else delete modelConditions.rotation;
+  }
   if (conditions.walking) {
     const shoes = new Set(eligible.filter(item => item.category === 'shoes').map(item => item.id));
     const relevant = conditions.walking.filter(note => shoes.has(note.id));

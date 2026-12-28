@@ -7,6 +7,7 @@
  * - 未填写 Key 时默认走 100% 本地免 Key 引擎。
  */
 import { objectiveAnalysis } from '@/modules/inspiration/summaries';
+import { modelRotation } from '@/modules/wear-log/analysis';
 import type { AIRecommendationInput, AIRecommendationResult } from '@/modules/recommendation/ai-client';
 import type { InspirationInput } from '@/modules/inspiration';
 
@@ -104,11 +105,12 @@ export async function callByokRecommendation(
     input.operation?.kind === 'swap-outfit' || input.operation?.kind === 'feedback-swap'
       ? `重要：请返回与当前组合 [${input.operation.currentGarmentIds.join(', ')}] 不同的新组合。`
       : '',
+    '条件相同时优先 rotationHints.prefer 中靠前的单品，尽量轮换 restToday 中的单品。理由只描述搭配，不猜测穿着历史。',
     'outfitFeedback 只对完全相同的一套搭配有效，优先考虑 like，尽量避开 dislike，不能视为对单件的评价。本次明确要求优先。',
     'selection.keep 中的 ID 必须全部入选，avoid 和 avoidCategories 不可入选。walking 是用户对鞋的步行备注，rubs 表示磨脚。',
     input.seen?.length ? '禁止重复以下组合（顺序无关）' + JSON.stringify(input.seen.slice(-30)) : '',
     `衣橱：${JSON.stringify(garments)}`,
-    `条件：${JSON.stringify(input.conditions)}`
+    `条件：${JSON.stringify(modelRotation(input.conditions,input.wardrobe,input.conditions.weather?.apparentTemperature))}`
   ]
     .filter(Boolean)
     .join('\n');

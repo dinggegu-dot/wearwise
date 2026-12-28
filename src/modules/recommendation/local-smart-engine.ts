@@ -12,6 +12,7 @@ import type {
   AIRecommendationResult
 } from './ai-client';
 
+import { makeRotation } from '@/modules/wear-log/analysis';
 import { ChoiceError, combinationKey, planChoices, positivePart, walkingRelevant } from './choices';
 
 const NEUTRAL_COLORS = ['白', '纯白', '米白', '奶白', '米', '浅米', '灰', '浅灰', '深灰', '黑', '卡其', '杏', '燕麦', '藏青'];
@@ -251,6 +252,8 @@ function buildOutfitReason(
     parts.push('参考了你刚才的反馈「' + feedback.reason.slice(0, 70) + '」。');
   }
   const key = combinationKey(items.map(item => item.id));
+  const note = makeRotation(conditions.rotation,conditions.weather?.apparentTemperature).reason(items);
+  if (note) parts.push(note);
   const opinion = conditions.outfitFeedback?.find(r => combinationKey(r.garmentIds) === key);
   if (opinion?.choice === 'like') parts.push('这套组合你之前标过喜欢。');
   if (opinion?.choice === 'dislike') parts.push('这套组合你之前标过不喜欢，可以调整条件再选。');
@@ -271,7 +274,7 @@ function buildOutfitReason(
   if (colors.length > 1) parts.push('用' + colors[0] + '搭' + colors[1] + '，' +
     (colors.some(isNeutral) ? '以中性色衔接。' : '保留色彩对比。'));
   if (!parts.length) parts.push('从可用衣物里选出了' + items.map(item => item.name).join('、') + '。');
-  return parts.join('');
+  return parts.join('').slice(0,1000);
 }
 
 /**
@@ -285,6 +288,7 @@ export function recommendLocally(input: AIRecommendationInput): AIRecommendation
     combinationKey(r.garmentIds), r.choice === 'like' ? 2.5 : -9
   ]));
   const signals = parseConditionSignals(conditions);
+  const rotation = makeRotation(modelConditions.rotation,conditions.weather?.apparentTemperature);
   const warmth = targetWarmth(conditions.weather?.apparentTemperature);
 
   // 1. 指定单件替换：严格冻结其余单品，仅在 targetCategory 中选择非当前单品的最佳替代。
@@ -322,7 +326,8 @@ export function recommendLocally(input: AIRecommendationInput): AIRecommendation
       .map(candidate => ({
         candidate,
         score:
-          scoreGarment(candidate, conditions, signals) +
+          scoreGarment(candidate, conditions, signals) + rotation.score(candidate) +
+          rotation.combination([...dedupKept,candidate]) +
           colorHarmonyScore([...dedupKept, candidate]) +
           (ratings.get(combinationKey([...dedupKept.map(g => g.id),candidate.id])) ?? 0)
       }))
@@ -347,7 +352,7 @@ export function recommendLocally(input: AIRecommendationInput): AIRecommendation
   const latestFeedback = conditions.feedback?.[conditions.feedback.length - 1];
 
   // 单件分数与组合无关。逐个比较，只保留最佳候选，平分时沿用原有 ID 排序。
-  const scores = new Map(wardrobe.map(item => [item, scoreGarment(item, conditions, signals)]));
+  const scores = new Map(wardrobe.map(item => [item, scoreGarment(item, conditions, signals) + rotation.score(item)]));
   const wantsLayering = ['叠穿', '外套', '风衣', '西装', '夹克'].some(word => signals.positiveCombined.includes(word));
   type Candidate = { items: Garment[]; key: string; score: number };
   let best: Candidate | undefined;
@@ -388,7 +393,7 @@ export function recommendLocally(input: AIRecommendationInput): AIRecommendation
         diversityBonus = -overlap * (latestFeedback?.choice === 'dislike' ? 1.8 : 0.9);
       }
 
-      const score = baseScore + coatBonus + diversityBonus + (ratings.get(key) ?? 0);
+      const score = baseScore + rotation.combination(items) + coatBonus + diversityBonus + (ratings.get(key) ?? 0);
       if (!best || score > best.score || (score === best.score && key.localeCompare(best.key) < 0)) {
         best = { items, key, score };
       }

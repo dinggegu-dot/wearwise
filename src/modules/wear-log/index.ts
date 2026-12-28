@@ -33,3 +33,9 @@ export function displayedItems(day: WearDay): GarmentSnapshot[] {
 export function savedImages(day: WearDay) {
   return [...day.choice.snapshots.map(g => g.imageId), ...(day.change ? [day.change.to.imageId] : [])];
 }
+
+export const dayPrefix = 'wear.day.';
+export function confirmedEntries(day:WearDay) {
+  return day.status === 'worn' || day.status === 'changed'
+    ? displayedItems(day).map(g => ({ garmentId:g.id, date:day.date })) : [];
+}

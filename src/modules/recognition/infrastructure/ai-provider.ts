@@ -109,6 +109,7 @@ export async function recommend(
 操作规则：
 
 1. 没有 operation 时，生成一套完整的新搭配。上衣加下装或连衣裙，必须再配一双鞋，最多一件外套。
+条件相同时优先 conditions.rotationHints.prefer 中靠前的单品，尽量轮换 restToday 中的单品。理由只描述搭配，不猜测穿着历史。
 conditions.outfitFeedback 只对完全相同的一套搭配有效，尽量避开 dislike，优先考虑 like，不要推断用户不喜欢其中某一件。本次明确要求优先。
 conditions.selection.keep 的 ID 必须全部入选，avoid 和 avoidCategories 不可入选。不得重复 conditions.seen 中任意组合（顺序无关）。walking 仅是用户记录的走路体验，rubs 表示磨脚，comfortable 表示好走。
 2. swap-outfit：必须与 currentGarmentIds 组成不同的衣物组合，可以保留部分衣物。

@@ -31,7 +31,7 @@ describe('M03 shared V1.2 tags and v4 data integration', () => {
   it('normalizes legacy input under v4 and preserves tags and images on unrelated edits', async () => {
     const ctx = services();
     const old = await ctx.wardrobe.add(garment('旧衣物','top', { styleTags: ['日常','简约'] }), new Blob(['old']));
-    expect(ctx.db.verno).toBe(4); expect(old.sceneTags).toEqual([]);
+    expect(ctx.db.verno).toBe(5); expect(old.sceneTags).toEqual([]);
     const raw = await ctx.db.garments.get(old.id);
     expect(readTags(old)).toMatchObject({ styleTags: ['简约风','其他'], styleOther: ['日常'] });
     expect(await ctx.db.garments.get(old.id)).toEqual(raw);
