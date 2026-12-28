@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { categorySchema, warmthSchema } from '@/modules/wardrobe';
+import { selectionSchema, homeDraftSchema } from '@/modules/recommendation/choices';
 import { isDateOnly } from '@/shared/domain/beijing-date';
 import { sceneChoiceSchema, styleChoiceSchema } from '@/shared/domain/tags';
 
@@ -66,10 +67,10 @@ export const outfitResultSchema = z.object({
   basis: basisSchema,
   createdAt: z.string().datetime()
 }).strict().superRefine((v, ctx) => {
-  const ids = [...v.garmentIds].sort().join('|');
+  const ids = JSON.stringify([...v.garmentIds].sort());
   if (new Set(v.garmentIds).size !== v.garmentIds.length) ctx.addIssue({ code: 'custom', message: '同一套搭配不能重复使用同一件衣物' });
-  if (v.snapshots.map(s => s.id).sort().join('|') !== ids) ctx.addIssue({ code: 'custom', message: '展示快照须与衣物 ID 一致' });
-  if (v.flatLay.map(s => s.garmentId).sort().join('|') !== ids) ctx.addIssue({ code: 'custom', message: '平铺信息须与衣物 ID 一致' });
+  if (JSON.stringify(v.snapshots.map(s => s.id).sort()) !== ids) ctx.addIssue({ code: 'custom', message: '展示快照须与衣物 ID 一致' });
+  if (JSON.stringify(v.flatLay.map(s => s.garmentId).sort()) !== ids) ctx.addIssue({ code: 'custom', message: '平铺信息须与衣物 ID 一致' });
 });
 export type OutfitResult = z.infer<typeof outfitResultSchema>;
 
@@ -81,6 +82,7 @@ export type OutfitSnapshot = z.infer<typeof outfitSnapshotSchema>;
 
 /** 推荐页左侧设置区草稿。首次默认：记忆开、天气开、本次喜好关且空、本次场景关且空。 */
 export const settingsDraftSchema = z.object({
+  selection: selectionSchema.optional(),
   memory: z.boolean(),
   weather: z.boolean(),
   /**
@@ -99,6 +101,7 @@ export type SettingsDraft = z.infer<typeof settingsDraftSchema>;
 
 /** 本轮已应用条件。关闭或开启但为空的条件按空（null）记录。 */
 export const appliedConditionsSchema = z.object({
+  selection: selectionSchema.optional(),
   memory: z.boolean(),
   weather: weatherSnapshotSchema.nullable(),
   preference: z.object({ text: z.string(), imageIds: z.array(z.string().min(1)), styleTags: z.array(styleChoiceSchema).default([]) }).strict().nullable(),
@@ -155,6 +158,7 @@ export type FeedbackDraft = z.infer<typeof feedbackDraftSchema>;
 
 /** 首页今日穿搭状态，与推荐页轮次完全独立。 */
 export const homeStateSchema = z.object({
+  applied: homeDraftSchema.optional(),
   currentResultId: z.string().min(1),
   adjustments: z.array(adjustmentSchema),
   revision: z.number().int().positive(),

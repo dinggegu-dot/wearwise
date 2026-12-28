@@ -1,5 +1,7 @@
 # WearWise 当前功能、结构与缺口
 
+> 2026 年 12 月 28 日，本地改版以主线 `bb34a46` 为基线。新能力见[日常穿搭改版](DAILY-DECISIONS.md)与[验收记录](DAILY-DECISIONS-VERIFICATION.md)。以下为历史交接。
+
 > 本页记录 2026-11-06 的 #21 基础版。接力开发请从 [第 1 轮交接](../handoffs/ROUND-01.md) 读取当前候选。
 
 版本 team-refresh-r2 · 核查 2026-11-06 · 北京时间。以代码和测试证据描述现状，后续优化方向见 [团队计划](../../team/NEXT-ITERATION.md)。

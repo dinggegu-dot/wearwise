@@ -7,7 +7,7 @@ test.describe.configure({ timeout: 120000 });
 test.beforeEach(async ({ page }) => {
   await mockBackground(page);
   await page.addInitScript(() => localStorage.setItem('wearwise-mode','real'));
-  await page.route('**/api/capabilities', route => route.fulfill({ json: { recognition: { available: false } } }));
+  await page.route('**/api/capabilities', route => route.fulfill({ json: { background: { available: true }, recognition: { available: false } } }));
 });
 async function stored(page: Page) {
   return page.evaluate(async () => {
@@ -51,7 +51,7 @@ test('R5-04/05 批量混合状态、独立编辑、部分保存故障重试与�
     const add=IDBObjectStore.prototype.add;
     IDBObjectStore.prototype.add=function(value,key) { const w=window as unknown as {failRound5?:boolean};if(this.name==='garments'&&w.failRound5){w.failRound5=false;throw new DOMException('Round5 test quota','QuotaExceededError');}return add.call(this,value,key); };
   });
-  await page.route('**/api/capabilities',route=>route.fulfill({json:{recognition:{available:true}}}));
+  await page.route('**/api/capabilities',route=>route.fulfill({json:{background: { available: true }, recognition: { available: true }}}));
   let count=0, release!:()=>void; const gate=new Promise<void>(resolve=>{release=resolve;});
   await page.route('**/api/recognition',async route=>{ const index=++count;if(index===2)await gate;await route.fulfill({json:{ok:true,data:{candidate:{candidateId:crypto.randomUUID(),name:`批量衣物${index}`,category:'top',color:'红色',fit:'宽松',warmth:'medium',material:'不确定',styleTags:['Minimalist Style'],sceneTags:['Work','其他'],styleOther:['Y2K'],sceneOther:['音乐节'],description:'模拟AI候选和在线白底响应',warnings:[]}}}}).catch(()=>{}); });
   await page.goto('/wardrobe');await page.getByRole('button',{name:'批量添加',exact:true}).click();
@@ -98,7 +98,7 @@ test('R5-06 换图失败和取消保留旧记录，保存故障保留新草稿�
   await page.route('**/api/background/remove',unavailable);await card.getByRole('button',{name:'编辑',exact:true}).click();
   const sample=path.resolve('tests/fixtures/synthetic-shirt.jpg');await page.getByLabel('衣物照片（可选）').setInputFiles(sample); await confirmSingleTarget(page);await expect(page.getByRole('alert').filter({hasText:'白底处理失败'})).toBeVisible();await expect(page.getByRole('button',{name:'确认保存'})).toBeDisabled();expect((await stored(page)).garments[0]).toEqual(old);
   await page.getByRole('button',{name:'取消',exact:true}).click();expect((await stored(page)).garments[0]).toEqual(old);
-  await page.unroute('**/api/background/remove',unavailable);await card.getByRole('button',{name:'编辑',exact:true}).click();await page.getByLabel('衣物照片（可选）').setInputFiles(sample); await confirmSingleTarget(page);await expect(page.getByAltText('照片预览')).toBeVisible({timeout:90000});await page.getByRole('button',{name:'改为手动填写并确认'}).click();await page.getByLabel('名称').fill('确认新图片');
+  await page.unroute('**/api/background/remove',unavailable);await card.getByRole('button',{name:'编辑',exact:true}).click();await page.getByLabel('衣物照片（可选）').setInputFiles(sample); await confirmSingleTarget(page);await expect(page.getByAltText('照片预览')).toBeVisible({timeout:90000});await expect(page.getByText('当前使用手动确认资料，未完成真实 AI 识别。')).toBeVisible();await page.getByLabel('名称').fill('确认新图片');
   await page.evaluate(()=>{(window as unknown as {failRound5Update:boolean}).failRound5Update=true;});await page.getByRole('button',{name:'确认保存'}).click();await expect(page.getByRole('alert').filter({hasText:'保存失败'})).toBeVisible();await expect(page.getByLabel('名称')).toHaveValue('确认新图片');expect((await stored(page)).garments[0]).toEqual(old);expect((await stored(page)).media).toBe(1);
   await page.getByRole('button',{name:'确认保存'}).click();await expect(page.getByRole('dialog')).toHaveCount(0);await page.reload();const after=await stored(page);expect(after.garments[0]).toMatchObject({name:'确认新图片',styleTags:['学院风']});expect(after.garments[0].imageId).not.toBe(old.imageId);expect(after.media).toBe(1);
 });

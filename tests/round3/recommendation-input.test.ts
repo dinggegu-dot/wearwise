@@ -9,8 +9,9 @@ import path from "node:path";
 
 const garment = testGarment("shirt-1");
 
+const complement = [testGarment("trousers", { category: "bottom" }), testGarment("shoes", { category: "shoes" })];
 const valid = {
-  wardrobe: [garment],
+  wardrobe: [garment, ...complement],
   conditions: {
     scene: "日常通勤",
   },
@@ -65,7 +66,7 @@ describe("第 3 轮推荐输入边界", () => {
   it("把新版衣物场景和本次喜好固定标签传给模型，不发送关闭条件", async () => {
     const fetcher = vi.fn().mockResolvedValue(
       modelResponse({
-        garmentIds: ["shirt-1"],
+        garmentIds: ["shirt-1", "trousers", "shoes"],
         reason: "适合上班",
       }),
     );
@@ -74,6 +75,7 @@ describe("第 3 轮推荐输入边界", () => {
 
     const input = {
       wardrobe: [
+        ...complement,
         testGarment("shirt-1", {
           styleTags: ["简约风"],
           sceneTags: ["上班"],
@@ -111,7 +113,7 @@ describe("第 3 轮推荐输入边界", () => {
   it("完整验证第二轮衣物，仅把允许字段与已启用条件发送给模型", async () => {
     const fetcher = vi.fn().mockResolvedValue(
       modelResponse({
-        garmentIds: ["shirt-1"],
+        garmentIds: ["shirt-1", "trousers", "shoes"],
         reason: "颜色协调",
       }),
     );
@@ -123,7 +125,7 @@ describe("第 3 轮推荐输入边界", () => {
     expect(response.status).toBe(200);
 
     expect((await response.json()).data).toEqual({
-      garmentIds: ["shirt-1"],
+      garmentIds: ["shirt-1", "trousers", "shoes"],
       reason: "颜色协调",
       knowledgeVersion: "V1.2",
     });
@@ -141,7 +143,7 @@ describe("第 3 轮推荐输入边界", () => {
   it("自动将项目中的 V1.2 搭配知识发送给模型", async () => {
     const fetcher = vi.fn().mockResolvedValue(
       modelResponse({
-        garmentIds: ["shirt-1"],
+        garmentIds: ["shirt-1", "trousers", "shoes"],
         reason: "符合搭配知识",
       }),
     );
@@ -165,7 +167,7 @@ describe("第 3 轮推荐输入边界", () => {
   it("允许空原因反馈，并将评价发送给 AI", async () => {
     const fetcher = vi.fn().mockResolvedValue(
       modelResponse({
-        garmentIds: ["shirt-1"],
+        garmentIds: ["shirt-1", "trousers", "shoes"],
         reason: "根据用户反馈调整搭配",
       }),
     );
@@ -290,7 +292,7 @@ describe("第 3 轮推荐输入边界", () => {
   it("参考图是本次喜好唯一启用条件时，把实际图片送给模型且不发送本地图片 ID", async () => {
     const fetcher = vi.fn().mockResolvedValue(
       modelResponse({
-        garmentIds: ["shirt-1"],
+        garmentIds: ["shirt-1", "trousers", "shoes"],
         reason: "参考图的简约风格",
       }),
     );
@@ -310,7 +312,7 @@ describe("第 3 轮推荐输入边界", () => {
     const response = await POST(multipart(input, [["reference-1", reference]]));
 
     expect(response.status).toBe(200);
-    expect((await response.json()).data.garmentIds).toEqual(["shirt-1"]);
+    expect((await response.json()).data.garmentIds).toEqual(["shirt-1", "trousers", "shoes"]);
 
     const content = JSON.parse(fetcher.mock.calls[0][1].body).messages[0]
       .content;

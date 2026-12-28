@@ -6,7 +6,9 @@
 
 [![播放 WearWise 产品演示，封面展示同一人在三种场合的穿搭](public/demo/cover.jpg)](https://dinggegu-dot.github.io/wearwise/demo/wearwise.mp4)
 
-**零门槛在线体验**：点击上方 [在线完整体验版](https://dinggegu-dot.github.io/wearwise/) 即可免 Key 直接体验全部五个页面（首访自动载入 **12 件实拍白底胶囊衣橱**、预置首页今日穿搭、真实穿搭灵感与三源长期审美记忆；支持一键试玩 3 张真实生活原照「白底抠图对照 + AI 结构化判断说明」、3 组典型场景一键搭配、单件冻结替换、单轮/永久反馈状态机、浏览器端 BiRefNet 实时白底抠图，并支持按需填入你自己的 OpenRouter API Key 直连云端大模型，仅暂存当前标签页 `sessionStorage`）。视频使用正式 Chrome 录制完整云端 AI 流程，保留真实中文界面并配有英文旁白和同步字幕。[下载 MP4](https://github.com/dinggegu-dot/wearwise/raw/refs/heads/main/public/demo/wearwise.mp4) · [英文字幕 SRT](public/demo/wearwise.en.srt) · [英文旁白全文](docs/demo/narration.en.md)
+**先试一套。** 在示例衣橱找到白色棉质衬衫，点「用这件搭」，写下「上班，步行，不穿小白鞋」。点「生成穿搭」后，白衬衫留在清单里，小白鞋不参与筛选。点「就穿这套」留下当天的选择。换一轮后仍能在「穿着记录」里看到它。
+
+上方公开站点、视频和下方实录说明对应已发布版本。这一轮的改动和验证范围见[日常穿搭设计](docs/project/DAILY-DECISIONS.md)与[实测记录](docs/project/DAILY-DECISIONS-VERIFICATION.md)。
 
 ## 跟着视频逛一遍
 
@@ -25,11 +27,11 @@
 
 ### 首页 · 今天可以怎么穿
 
-首页显示所选城市的天气、当前与体感温度、当天温度范围，以及衣橱总数和最近添加的衣物。点“生成今日穿搭”，即可结合当天的天气和长期偏好获得一套建议。首页与推荐页共用城市选择，各自保存搭配结果；在首页换一套，回来仍可继续调整推荐页的那一轮。
+首页显示所选城市的天气和当天搭配，支持原地调整要求与回看本轮。示例模式会标出示例天气。首页与推荐页各自保留条件和结果，城市与当天已选穿搭可以跨页查看。
 
 ### 我的衣橱 · 把实物变成可搭配的单品
 
-单件或批量上传照片后，先确认要处理的衣物。系统生成白底图，并建议名称、类别、颜色、版型、厚薄及风格等标签。保存前可以对照原图，修改识别结果。视频里的燕麦色毛衣就是这样加入的第 12 件衣物：系统识别出了圆领、米色和简约风，材质保留为“不确定”。
+可以直接填写名称、类别和颜色并快速保存。照片支持单张或批量添加。本机模型负责生成白底图，云端识别和云端白底处理可分别配置。处理方式会在上传处显示，保存前请对照照片检查。鞋履详情可以单独标记「好走」或「磨脚」。
 
 衣橱按上衣、下装、外套、连衣裙和鞋履分类。已经入库的单品可以编辑或删除。比如外套送洗时，可以设置暂停推荐和恢复日期，让它继续留在衣橱里，同时从这几天的新推荐候选中移出。
 
@@ -57,7 +59,7 @@
 
 ### 穿搭灵感 · 留下参考图里真正喜欢的部分
 
-上传街拍、穿搭截图或过去的全身照，AI 会给出名称、配色、风格、版型、层次和场景等分析。你可以修改文字、增删标签，再把它存入灵感库。视频里的咖啡馆照片包含风衣、针织衫、长裤和皮鞋，用户留下的喜好只有“温润的中性色”和“轻松的叠穿”。参考图保存在灵感库，实际生成搭配时仍从自己的衣橱选衣。
+免 Key 时只提取图片整体色调，背景也会影响结果。支持手动补充特点，只有确认保存的明确喜好才会归纳成长期偏好。有云端能力时，可以让模型分析图片。点「按这张搭」选择参考标签，只把标签带到推荐草稿，原图仍留在灵感库。
 
 ![穿搭灵感页面展示咖啡馆全身参考图，以及 AI 返回的配色、层次与场景分析](public/demo/inspiration.jpg)
 
@@ -65,29 +67,23 @@
 
 这里可以看到一条喜好的来历。**明确偏好**来自主动填写，例如“喜欢直筒裤”；**灵感归纳**来自已确认的灵感分析；**永久反馈**保留对某一整套的评价、原因和当时的搭配快照。三类记录都可以查看、修改或删除。推荐页的长期记忆开关决定新一轮是否读取这些记录。
 
-## 在本机运行完整 AI 版
+## 本机运行
 
-需要 Node.js **22.12 或更高版本**、npm，以及能够调用所选模型的 OpenRouter API Key。当前 `main` 分支已合入第 12 轮完整产品代码：
+需要 Node.js 22.12 或更高版本和 npm。在当前版本的项目目录执行以下命令。已经准备好依赖的工作树可以直接启动。
 
 ```bash
-git clone https://github.com/dinggegu-dot/wearwise.git
-cd wearwise
 npm ci --legacy-peer-deps
-cp .env.example .env.local
-```
-
-在本机 `.env.local` 填写 `OPENROUTER_API_KEY`。模板中的 `AI_MODEL` 用于视觉识别与推荐，`OPENROUTER_BACKGROUND_MODEL` 用于白底图片编辑。然后启动网站：
-
-```bash
 npm run dev
 ```
 
-打开 [本机 WearWise](http://127.0.0.1:3000)，使用“真实衣橱”。准备至少一件上衣、一条下装和一双鞋来走通第一次推荐；再加入第二双鞋，就可以验证指定替换时其他衣物是否保留。[录制版本的配置模板](https://github.com/dinggegu-dot/wearwise/blob/acf8459d965ae5843a379d942590a84ed523505c/.env.example) · [独立验收记录](https://github.com/dinggegu-dot/wearwise/blob/acf8459d965ae5843a379d942590a84ed523505c/docs/handoffs/ROUND-12.md)
+打开[本机 WearWise](http://127.0.0.1:3000)。默认进入真实衣橱，点「切换示例模式」可以先试 12 件示例衣物。不填密钥也可以用本机推荐、手动录入和灵感取色。本机照片白底处理需要单独准备[项目指定的 BiRefNet 权重](scripts/install-birefnet-model.sh)。模型缺失时仍可手动录入。
+
+如需云端能力，可参考 [.env.example](.env.example) 配置本机 `.env.local`。同时设置 `OPENROUTER_API_KEY` 和 `AI_MODEL` 可启用模型推荐、识别和灵感分析。白底处理单独使用 `OPENROUTER_BACKGROUND_MODEL` 与密钥。云端请求可能产生费用，密钥不要提交到仓库。
 
 ## 数据、服务与项目资料
 
-- **数据保存。** 衣物、白底图、已保存的灵感、偏好和搭配结果存放在当前浏览器的 IndexedDB。清除站点数据会清空这个浏览器里的衣橱。衣物录入保存白底图和确认后的资料，灵感库保留用户选择保存的参考原图。
-- **外部服务。** 天气来自 Open-Meteo。云端识别、白底处理、灵感分析及模型推荐通过本机 Next.js 服务请求 OpenRouter；相关图片或推荐所需的衣物与条件会随请求发送，模型调用使用该账户额度。API Key 只在服务端配置。
+- 衣物、资料、照片、搭配结果和穿着记录保存在当前浏览器的 IndexedDB。更换设备、域名或清除站点数据前，到「我的偏好 → 本机数据与备份」下载 `.wearwise` 文件。文件未加密，单份上限 256 MB。恢复先预览，只允许写入空的真实衣橱。不包含推荐轮次、草稿、临时参考图和密钥。
+- 真实天气取自 Open-Meteo。Node 免 Key 推荐在本机服务计算，静态网站免 Key 推荐在浏览器计算。两者都只从临时参考图取色。Node 云端推荐可以发送启用的参考原图。静态网站用户自带密钥时，推荐只发送参考图色调，灵感云端分析会发送原图。
 - **技术与验证。** 五个页面使用 Next.js、React 和 TypeScript，Dexie 管理本地数据。项目使用 Vitest 和 Playwright 验证数据规则及 Chrome 操作流程。[第 12 轮验收](https://github.com/dinggegu-dot/wearwise/blob/acf8459d965ae5843a379d942590a84ed523505c/docs/handoffs/ROUND-12.md) · [第 11 轮集成交接](https://github.com/dinggegu-dot/wearwise/blob/acf8459d965ae5843a379d942590a84ed523505c/docs/handoffs/ROUND-11.md)
 - **演示配套资料。** [成片分镜、演示衣橱与实录验证](docs/demo/README.md) · [按时间阅读英文旁白](docs/demo/narration.en.md) · [完整产品验收版](https://github.com/dinggegu-dot/wearwise/tree/acf8459d965ae5843a379d942590a84ed523505c)
 - **设计与团队。** [网页功能概述](docs/project/WEB-FUNCTION-OVERVIEW.md) · [推荐依据与记忆规则](docs/project/RECOMMENDATION-MEMORY-RULES.md) · [十二轮协作计划](https://github.com/dinggegu-dot/wearwise/issues/10) · [团队工作台](team/README.md) · [提交与合并指南](team/提交与合并指南.md)

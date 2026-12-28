@@ -9,7 +9,7 @@ const stopped = (signal?: AbortSignal) => { if (signal?.aborted) throw new DOMEx
 const ascii = (b: Uint8Array, start: number, n: number) => String.fromCharCode(...b.subarray(start, start + n));
 
 /** 在解码前读取真实格式和尺寸，限制异常大图及动画。 */
-export function inspectImage(bytes: Uint8Array): { type: string; width: number; height: number } {
+export function inspectImage(bytes: Uint8Array, maxPixels = 40_000_000): { type: string; width: number; height: number } {
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let type = '', width = 0, height = 0;
   if (bytes.length >= 24 && ascii(bytes, 0, 8) === '\x89PNG\r\n\x1a\n') {
@@ -46,8 +46,29 @@ export function inspectImage(bytes: Uint8Array): { type: string; width: number; 
       p += len;
     }
   } else fail();
-  if (!width || !height || width > 12000 || height > 12000 || width * height > 40_000_000) fail();
+  if (!width || !height) fail();
+  if (width > 12000 || height > 12000 || width * height > maxPixels)
+    throw new Error('图片尺寸超过限制，请将宽高缩至 12000 像素以内，总像素不超过 ' + maxPixels / 10000 + ' 万。');
   return { type, width, height };
+}
+
+const checkedPhotos = new WeakSet<Blob>();
+const storedPixelLimit = 48_000_000;
+
+/** 灵感入库和备份共用上限。先读文件头，再交给浏览器核对解码尺寸。 */
+export async function validateStoredPhoto(blob: Blob) {
+  if (checkedPhotos.has(blob)) return;
+  if (blob.size > 12 * 1024 * 1024 || blob.size < 12) throw new Error('请选择不超过 12 MB 的图片。');
+  const info = inspectImage(new Uint8Array(await blob.arrayBuffer()), storedPixelLimit);
+  if (blob.type !== info.type) throw new Error('图片内容和格式不一致。');
+  if (typeof createImageBitmap === 'function') {
+    const image = await createImageBitmap(blob).catch(() => { throw new Error('无法读取图片，请尝试重新选择。'); });
+    try {
+      if (!image.width || !image.height || image.width * image.height > storedPixelLimit)
+        throw new Error('图片尺寸超过限制，请将总像素缩至 4800 万以内。');
+    } finally { image.close(); }
+  }
+  checkedPhotos.add(blob);
 }
 
 async function jpegBlob(canvas: HTMLCanvasElement, signal?: AbortSignal): Promise<Blob> {

@@ -14,7 +14,7 @@ test('识别与白底处理并行，候选填入网页且用户修改后才保�
     await modelGate;
     await backgroundResult(route).catch(() => {});
   });
-  await page.route('**/api/capabilities', route => route.fulfill({ status: 200, json: { recognition: { available: true } } }));
+  await page.route('**/api/capabilities', route => route.fulfill({ status: 200, json: { background: { available: true }, recognition: { available: true } } }));
   let releaseRecognition!: () => void;
   const recognitionGate = new Promise<void>(resolve => { releaseRecognition = resolve; });
   let recognitionRequested!: () => void;

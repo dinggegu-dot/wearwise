@@ -31,6 +31,7 @@ export interface OutfitGarmentListProps {
   onSwapItem?: (id: string) => void;
 
   disabled?: boolean;
+  fixed?: string[];
 
   swappingGarmentId?: string | null;
 
@@ -41,6 +42,7 @@ export function OutfitGarmentList({
   result,
   load,
   onSwapItem,
+  fixed = [],
   disabled = false,
   swappingGarmentId = null,
   title = '本套单品清单'
@@ -79,7 +81,7 @@ export function OutfitGarmentList({
 
                 <span>{item.color}</span>
 
-                {onSwapItem && (
+                {fixed.includes(item.id) ? <small className="ww-fixed">已固定</small> : onSwapItem && (
                   <button
                     type="button"
                     className="secondary-button"

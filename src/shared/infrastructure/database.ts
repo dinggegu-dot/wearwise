@@ -133,21 +133,40 @@ async function migrateToV4(tx: Transaction) {
   // 搭配快照（新旧结果、永久反馈）只用于展示：标签保留当时原文，缺少的场景字段由读取时按空补齐，不在此改写。
 }
 
-/** 检查图片是否仍被任何衣物（含已删除）、旧/新搭配快照、永久反馈、灵感或推荐设置引用。须在包含这些表的事务内调用。 */
-export async function imageInUse(db: WearWiseDatabase, id: string) {
-  if (await db.garments.filter(g => g.imageId === id).count()) return true;
-  if (await db.inspirations.filter(i => i.imageId === id).count()) return true;
-  if (await db.outfits.filter(o => 'garmentSnapshots' in o && o.garmentSnapshots.some(s => s.imageId === id)).count()) return true;
-  if (await db.results.filter(r => r.snapshots.some(s => s.imageId === id)).count()) return true;
-  if (await db.preferences.filter(p => !!p.feedback?.outfit.snapshots.some(s => s.imageId === id)).count()) return true;
-  for (const record of await db.state.toArray()) if (referencesImageId(record.value, id)) return true;
-  return false;
+/** 清理旧轮次时，一批图片只扫描一次引用。须在 imageTables 事务内执行。 */
+async function checkImageReferences(db: WearWiseDatabase, ids: Iterable<string>, removeUnused: boolean) {
+  const unused = new Set(ids);
+  if (unused.size) for (const g of await db.garments.toArray()) unused.delete(g.imageId);
+  if (unused.size) for (const i of await db.inspirations.toArray()) unused.delete(i.imageId);
+  if (unused.size) for (const o of await db.outfits.toArray()) {
+    if ('garmentSnapshots' in o) for (const s of o.garmentSnapshots) unused.delete(s.imageId);
+  }
+  if (unused.size) for (const r of await db.results.toArray()) {
+    for (const s of r.snapshots) unused.delete(s.imageId);
+  }
+  if (unused.size) for (const p of await db.preferences.toArray()) {
+    for (const s of p.feedback?.outfit.snapshots ?? []) unused.delete(s.imageId);
+  }
+  if (unused.size) for (const record of await db.state.toArray()) {
+    if (record.key.startsWith('wear.day.')) {
+      const day = record.value as import('@/modules/wear-log').WearDay;
+      for (const item of day.choice.snapshots) unused.delete(item.imageId);
+      if (day.change) unused.delete(day.change.to.imageId);
+      continue;
+    }
+    const value = record.value as { imageIds?: unknown; preference?: { imageIds?: unknown } | null; applied?: { preference?: { imageIds?: unknown } | null } };
+    for (const list of [value?.imageIds, value?.preference?.imageIds, value?.applied?.preference?.imageIds]) {
+      if (Array.isArray(list)) for (const id of list) unused.delete(id);
+    }
+  }
+  if (removeUnused && unused.size) await db.media.bulkDelete([...unused]);
+  return unused.size === 0;
 }
-function referencesImageId(value: unknown, id: string): boolean {
-  if (!value || typeof value !== 'object') return false;
-  const v = value as { imageIds?: unknown; preference?: { imageIds?: unknown } | null; applied?: { preference?: { imageIds?: unknown } | null } };
-  const lists = [v.imageIds, v.preference?.imageIds, v.applied?.preference?.imageIds];
-  return lists.some(list => Array.isArray(list) && list.includes(id));
+export function imageInUse(db: WearWiseDatabase, id: string) {
+  return checkImageReferences(db,[id],false);
+}
+export function releaseImages(db: WearWiseDatabase, ids: Iterable<string>) {
+  return checkImageReferences(db,ids,true);
 }
 export const imageTables = (db: WearWiseDatabase) => [db.garments, db.media, db.inspirations, db.outfits, db.results, db.preferences, db.state];
 

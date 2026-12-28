@@ -4,6 +4,7 @@ import { UNCERTAIN, categorySchema, warmthSchema } from '@/modules/wardrobe';
 import { recognitionCandidateSchema, type RecognitionCandidate } from '@/modules/recognition';
 import { STYLE_TAGS, SCENE_TAGS, OTHER_TAG, resolveTags } from '@/shared/domain/tags';
 
+import { objectiveAnalysis } from '@/modules/inspiration/summaries';
 const inspirationSchema = z.object({ name:z.string().trim().min(1).max(100), tags:z.array(z.object({text:z.string().trim().min(1).max(30),kind:z.enum(['color','style','fit','layering','scene'])}).strict()).max(30), analysis:z.string().trim().min(1).max(2000) }).strict();
 const preferenceDraftSchema = z.object({ text:z.string().trim().min(1).max(500), styleTags:z.array(z.string().trim().min(1).max(30)).max(12) });
 const recommendationSchema = z.object({ garmentIds:z.array(z.string().min(1)).min(1).max(20), reason:z.string().trim().min(1).max(1000) });
@@ -78,7 +79,7 @@ styleTags 描述单件衣物的视觉特征，只从 ${STYLE_TAGS.join('、')} �
  try { return {...recognitionFields(json(await adapter.complete('recognition',prompt,image,signal))),candidateId:crypto.randomUUID()}; }
  catch(e){if(e instanceof AIError)throw e;throw new AIError('AI_INVALID_RESPONSE','衣物识别结果不符合数据格式。');}
 }
-export async function analyzeInspiration(image:Blob,signal?:AbortSignal):Promise<InspirationAnalysis>{try{return inspirationSchema.parse(json(await adapter.complete('inspiration','分析穿搭灵感，只输出 JSON：name,tags([{text,kind(color|style|fit|layering|scene)}]),analysis。不要推断用户喜好。',image,signal)));}catch(e){if(e instanceof AIError)throw e;throw new AIError('AI_INVALID_RESPONSE','灵感分析结果不符合数据格式。');}}
+export async function analyzeInspiration(image:Blob,signal?:AbortSignal):Promise<InspirationAnalysis>{try{const data = inspirationSchema.parse(json(await adapter.complete('inspiration','分析穿搭灵感，只输出 JSON：name,tags([{text,kind(color|style|fit|layering|scene)}]),analysis。不要推断用户喜好。',image,signal)));return {...data, analysis: objectiveAnalysis(data.analysis)};}catch(e){if(e instanceof AIError)throw e;throw new AIError('AI_INVALID_RESPONSE','灵感分析结果不符合数据格式。');}}
 export async function analyzePreferenceReference(image:Blob,signal?:AbortSignal):Promise<z.infer<typeof preferenceDraftSchema>>{
  const prompt=`观察这张穿搭参考图，为“本次喜好”生成用户可修改的初稿。只输出 JSON：text（客观描述图片中可见的配色、层次和风格；不要断言用户喜欢所有元素），styleTags（只从 ${STYLE_TAGS.join('、')} 选择；无法判断时空数组）。不要把图片里的衣服当成用户衣橱物品。`;
  try {
@@ -107,7 +108,9 @@ export async function recommend(
 
 操作规则：
 
-1. 没有 operation 时，生成一套完整的新搭配。
+1. 没有 operation 时，生成一套完整的新搭配。上衣加下装或连衣裙，必须再配一双鞋，最多一件外套。
+conditions.outfitFeedback 只对完全相同的一套搭配有效，尽量避开 dislike，优先考虑 like，不要推断用户不喜欢其中某一件。本次明确要求优先。
+conditions.selection.keep 的 ID 必须全部入选，avoid 和 avoidCategories 不可入选。不得重复 conditions.seen 中任意组合（顺序无关）。walking 仅是用户记录的走路体验，rubs 表示磨脚，comfortable 表示好走。
 2. swap-outfit：必须与 currentGarmentIds 组成不同的衣物组合，可以保留部分衣物。
 3. swap-item：只能替换 targetGarmentId 对应的衣物，必须保留其他所有衣物 ID，替换衣物必须属于 targetCategory。
 4. feedback-swap：根据 conditions.feedback 中按顺序提供的有效反馈生成不同搭配，较晚的明确修正优先。

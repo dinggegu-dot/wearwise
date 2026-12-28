@@ -1,5 +1,5 @@
 /**
- * WearWise 免 Key 本地智能搭配引擎（供 GitHub Pages 静态在线体验版使用）。
+ * WearWise 免 Key 本地智能搭配引擎（静态版和免 Key 服务共用）。
  *
  * 与服务端 /api/recommendation 共享完全一致的输入输出契约（AIRecommendationInput -> AIRecommendationResult），
  * 覆盖：新一轮生成、整套更换（swap-outfit）、指定单件替换（swap-item，严格保持其余单品冻结）、
@@ -12,14 +12,16 @@ import type {
   AIRecommendationResult
 } from './ai-client';
 
+import { ChoiceError, combinationKey, planChoices, positivePart, walkingRelevant } from './choices';
+
 const NEUTRAL_COLORS = ['白', '纯白', '米白', '奶白', '米', '浅米', '灰', '浅灰', '深灰', '黑', '卡其', '杏', '燕麦', '藏青'];
 const WARM_COLORS = ['米', '浅米', '棕', '中棕', '深棕', '卡其', '驼', '红', '酒红', '橘', '橙', '黄', '燕麦', '奶白', '米白'];
 const COOL_COLORS = ['蓝', '中蓝', '深蓝', '浅蓝', '藏青', '绿', '浅绿', '橄榄', '灰', '深灰', '浅灰', '紫', '青'];
 
 const SCENE_KEYWORDS: Array<{ keywords: string[]; scenes: string[]; styles: string[]; categories?: Category[] }> = [
-  { keywords: ['汇报', '课堂', '上课', '自习', '图书馆', '学习'], scenes: ['学习'], styles: ['简约风', '学院风'] },
-  { keywords: ['上班', '通勤', '面试', '会议', '办公', '正式', '写字楼', '西装'], scenes: ['上班'], styles: ['优雅风', '简约风', '学院风'] },
-  { keywords: ['约会', '晚餐', '看展', '咖啡', '下午茶', '秋日', '散步'], scenes: ['约会', '朋友聚会'], styles: ['复古风', '简约风', '优雅风', '甜美风'] },
+  { keywords: ['课堂', '上课', '自习', '图书馆', '学习'], scenes: ['学习'], styles: ['简约风', '学院风'] },
+  { keywords: ['上班', '通勤', '汇报', '面试', '会议', '办公', '正式', '写字楼', '西装'], scenes: ['上班'], styles: ['优雅风', '简约风', '学院风'] },
+  { keywords: ['约会'], scenes: ['约会'], styles: ['复古风', '简约风', '优雅风', '甜美风'] },
   { keywords: ['聚会', '聚餐', '逛街', '朋友', '出行', '街区', '周末'], scenes: ['朋友聚会'], styles: ['简约风', '街头风', '复古风', '运动休闲风'] },
   { keywords: ['运动', '健身', '跑步', '球场', '瑜伽'], scenes: ['运动健身', '户外'], styles: ['运动休闲风', '简约风', '街头风'] },
   { keywords: ['户外', '郊游', '露营', '徒步', '旅行'], scenes: ['户外'], styles: ['运动休闲风', '街头风', '复古风'] }
@@ -27,10 +29,6 @@ const SCENE_KEYWORDS: Array<{ keywords: string[]; scenes: string[]; styles: stri
 
 const COMFORT_SHOES_WORDS = ['运动', '球鞋', '小白鞋', '帆布', '休闲', '跑鞋', '平底'];
 const FORMAL_SHOES_WORDS = ['乐福', '皮鞋', '德比', '牛津', '高跟', '靴'];
-
-function normalizeSet(ids: readonly string[]): string {
-  return [...ids].sort().join('|');
-}
 
 function garmentText(garment: Garment): string {
   return [
@@ -96,16 +94,16 @@ function extractTokens(text: string): string[] {
 function parseConditionSignals(conditions: AIRecommendationConditions) {
   const wantedStyles = new Set<string>(conditions.preference?.styleTags ?? []);
   const wantedScenes = new Set<string>();
-  const positiveTextParts: string[] = [];
+  const positiveTextParts: string[] = [...(conditions.referenceTones ?? [])];
   const negativeTextParts: string[] = [];
 
-  if (conditions.preference?.text) positiveTextParts.push(conditions.preference.text);
+  if (conditions.preference?.text) positiveTextParts.push(positivePart(conditions.preference.text));
 
   if (typeof conditions.scene === 'string') {
-    if (conditions.scene.trim()) positiveTextParts.push(conditions.scene.trim());
+    if (conditions.scene.trim()) positiveTextParts.push(positivePart(conditions.scene.trim()));
   } else if (conditions.scene) {
     if (conditions.scene.selected) wantedScenes.add(conditions.scene.selected);
-    if (conditions.scene.custom) positiveTextParts.push(conditions.scene.custom);
+    if (conditions.scene.custom) positiveTextParts.push(positivePart(conditions.scene.custom));
   }
 
   for (const entry of conditions.memory ?? []) {
@@ -117,7 +115,7 @@ function parseConditionSignals(conditions: AIRecommendationConditions) {
   }
 
   for (const fb of conditions.feedback ?? []) {
-    if (fb.choice === 'dislike') {
+    if (fb.choice === 'dislike' && !/想换|希望|想要|改成|换成/.test(fb.reason)) {
       negativeTextParts.push(fb.reason);
     } else {
       positiveTextParts.push(fb.reason);
@@ -129,7 +127,9 @@ function parseConditionSignals(conditions: AIRecommendationConditions) {
 
   for (const rule of SCENE_KEYWORDS) {
     if (rule.keywords.some(keyword => positiveCombined.includes(keyword))) {
-      for (const s of rule.scenes) wantedScenes.add(s);
+      if (typeof conditions.scene === 'string' || !conditions.scene?.selected) {
+        for (const s of rule.scenes) wantedScenes.add(s);
+      }
       for (const st of rule.styles) wantedStyles.add(st);
     }
   }
@@ -203,10 +203,14 @@ function scoreGarment(
   if (signals.negativeCombined.includes('太热') && garment.warmth === 'warm') score -= 4.0;
   if (signals.negativeCombined.includes('太冷') && garment.warmth === 'light') score -= 4.0;
 
+  if (garment.category === 'shoes' && walkingRelevant(conditions)) {
+    const walking = conditions.walking?.find(note => note.id === garment.id);
+    if (walking) score += walking.fit === 'comfortable' ? 15 : -40;
+  }
   return score;
 }
 
-function* enumerateValidOutfits(wardrobe: Garment[], needOuterwear: boolean, apparentTemp?: number): Generator<Garment[]> {
+function* enumerateValidOutfits(wardrobe: Garment[], needOuterwear: boolean, allowOuterwear: boolean): Generator<Garment[]> {
   const byCategory = (category: Category) => wardrobe.filter(item => item.category === category);
   const tops = byCategory('top');
   const bottoms = byCategory('bottom');
@@ -214,7 +218,7 @@ function* enumerateValidOutfits(wardrobe: Garment[], needOuterwear: boolean, app
   const shoes = byCategory('shoes');
   const outerwear = byCategory('outerwear');
 
-  const allowCoat = outerwear.length > 0 && (apparentTemp === undefined || apparentTemp < 24);
+  const allowCoat = outerwear.length > 0 && allowOuterwear;
   function* layers(base: Garment[]) {
     if (!needOuterwear || !allowCoat) yield base;
     if (allowCoat) {
@@ -238,52 +242,35 @@ function buildOutfitReason(
   operation?: AIRecommendationInput['operation'],
   replacedName?: string
 ): string {
-  const names = items.map(item => `${item.color}${item.name.startsWith(item.color) ? item.name.slice(item.color.length) : item.name}`);
   const parts: string[] = [];
-
+  const feedback = conditions.feedback?.at(-1);
   if (operation?.kind === 'swap-item') {
-    const newItem = items.find(item => !operation.currentGarmentIds.includes(item.id));
-    if (newItem) {
-      parts.push(
-        `保留其余单品不变，将${replacedName ? `原「${replacedName}」` : '指定位置'}替换为「${newItem.name}」，在色系与风格上与整套自然衔接。`
-      );
-    }
-  } else if (operation?.kind === 'feedback-swap') {
-    const latestFeedback = conditions.feedback?.[conditions.feedback.length - 1];
-    if (latestFeedback?.reason) {
-      parts.push(
-        `已结合你的反馈“${latestFeedback.reason}”，为你重新组合「${names.join(' + ')}」。`
-      );
-    } else {
-      parts.push(`已根据你的本轮评价调整为新组合「${names.join(' + ')}」。`);
-    }
-  } else if (operation?.kind === 'swap-outfit') {
-    parts.push(`为你切换一套不同思路的组合：「${names.join(' + ')}」。`);
-  } else {
-    parts.push(`本次为你搭配「${names.join(' + ')}」。`);
+    const added = items.find(item => !operation.currentGarmentIds.includes(item.id));
+    if (added) parts.push((replacedName ? '将「' + replacedName + '」换成' : '已换成') + '「' + added.name + '」，其余单品不变。');
+  } else if (operation?.kind === 'feedback-swap' && feedback?.reason) {
+    parts.push('参考了你刚才的反馈「' + feedback.reason.slice(0, 70) + '」。');
   }
-
+  const key = combinationKey(items.map(item => item.id));
+  const opinion = conditions.outfitFeedback?.find(r => combinationKey(r.garmentIds) === key);
+  if (opinion?.choice === 'like') parts.push('这套组合你之前标过喜欢。');
+  if (opinion?.choice === 'dislike') parts.push('这套组合你之前标过不喜欢，可以调整条件再选。');
+  const coat = items.find(item => item.category === 'outerwear');
   if (conditions.weather) {
-    const temp = Math.round(conditions.weather.apparentTemperature);
-    const hasCoat = items.some(item => item.category === 'outerwear');
-    parts.push(
-      `适配${conditions.weather.city}当前体感约 ${temp}°C 的天气${hasCoat ? '，加入外套方便应对温差' : '，整体轻便透气'}。`
-    );
+    const { city, apparentTemperature, source } = conditions.weather;
+    parts.push(city + (source === 'example' ? '示例天气' : '') + '体感 ' + Math.round(apparentTemperature) + '°C，' +
+      (coat ? '搭配' + coat.name + '，进室内可以脱下。' : apparentTemperature < 15 ? '这套没有外套，出门前请留意保暖。' : '这套没加外套。'));
   }
-
-  const tags: string[] = [];
-  const hasExplicitScene = typeof conditions.scene === 'string'
-    ? Boolean(conditions.scene.trim())
-    : Boolean(conditions.scene?.selected || conditions.scene?.custom?.trim());
-  if (hasExplicitScene && signals.wantedScenes.size > 0) tags.push(`场景贴合${[...signals.wantedScenes].slice(0, 2).join('/')}`);
-  if (conditions.preference && signals.wantedStyles.size > 0) tags.push(`呼应${[...signals.wantedStyles].slice(0, 2).join('/')}`);
-  if (conditions.memory && conditions.memory.length > 0) tags.push('已参考你的长期偏好记忆');
-  if (tags.length > 0) {
-    parts.push(`${tags.join('，')}。`);
-  } else {
-    parts.push('整体配色干净克制，日常耐看且易于驾驭。');
-  }
-
+  const walk = walkingRelevant(conditions) && conditions.walking?.find(n => items.some(item => item.id === n.id));
+  if (walk) parts.push(walk.fit === 'comfortable' ? '你记过这双鞋适合走路。' : '你记过这双鞋会磨脚，长时间步行前建议换鞋。');
+  const scene = typeof conditions.scene === 'string' ? conditions.scene : conditions.scene?.selected;
+  const matching = scene && items.find(item => item.sceneTags.includes(scene));
+  if (matching) parts.push('「' + matching.name + '」标过适合' + scene + '。');
+  const styles = [...signals.wantedStyles].filter(s => items.some(item => item.styleTags.includes(s)));
+  if (styles.length) parts.push('选了带' + styles.slice(0, 2).join('、') + '标签的单品。');
+  const colors = [...new Set(items.map(item => item.color).filter(color => color && color !== '不确定'))];
+  if (colors.length > 1) parts.push('用' + colors[0] + '搭' + colors[1] + '，' +
+    (colors.some(isNeutral) ? '以中性色衔接。' : '保留色彩对比。'));
+  if (!parts.length) parts.push('从可用衣物里选出了' + items.map(item => item.name).join('、') + '。');
   return parts.join('');
 }
 
@@ -291,7 +278,12 @@ function buildOutfitReason(
  * 执行本地免 Key 智能搭配。
  */
 export function recommendLocally(input: AIRecommendationInput): AIRecommendationResult {
-  const { wardrobe, conditions, operation } = input;
+  const { conditions, operation } = input;
+  const { eligible: wardrobe, selection, seen, validate, modelConditions } = planChoices(input);
+  // 组合评价只影响同一整套的排序。先满足本次固定/排除，再考虑喜好。
+  const ratings = new Map(modelConditions.outfitFeedback?.map(r => [
+    combinationKey(r.garmentIds), r.choice === 'like' ? 2.5 : -9
+  ]));
   const signals = parseConditionSignals(conditions);
   const warmth = targetWarmth(conditions.weather?.apparentTemperature);
 
@@ -301,14 +293,6 @@ export function recommendLocally(input: AIRecommendationInput): AIRecommendation
     const alternatives = wardrobe.filter(
       item => item.category === operation.targetCategory && !operation.currentGarmentIds.includes(item.id)
     );
-    if (alternatives.length === 0) {
-      return {
-        garmentIds: [...operation.currentGarmentIds],
-        reason: '当前衣橱内暂无该品类的其他可用替代单品。',
-        knowledgeVersion: 'local-smart-v1'
-      };
-    }
-
     const byId = new Map(wardrobe.map(item => [item.id, item]));
     const keptGarmentColors = [
       ...keptIds.map(id => byId.get(id)).filter((item): item is Garment => Boolean(item)),
@@ -339,7 +323,8 @@ export function recommendLocally(input: AIRecommendationInput): AIRecommendation
         candidate,
         score:
           scoreGarment(candidate, conditions, signals) +
-          colorHarmonyScore([...dedupKept, candidate])
+          colorHarmonyScore([...dedupKept, candidate]) +
+          (ratings.get(combinationKey([...dedupKept.map(g => g.id),candidate.id])) ?? 0)
       }))
       .sort((a, b) => b.score - a.score || a.candidate.id.localeCompare(b.candidate.id));
 
@@ -349,6 +334,7 @@ export function recommendLocally(input: AIRecommendationInput): AIRecommendation
       .map(id => byId.get(id) ?? dedupKept.find(g => g.id === id))
       .filter((item): item is Garment => Boolean(item));
 
+    validate(nextIds);
     return {
       garmentIds: nextIds,
       reason: buildOutfitReason(displayItems, conditions, signals, operation, replacedName),
@@ -357,12 +343,6 @@ export function recommendLocally(input: AIRecommendationInput): AIRecommendation
   }
 
   // 2. 新一轮生成 / 整套更换 / 反馈后更换
-  const outfits = enumerateValidOutfits(wardrobe, warmth.needOuterwear, conditions.weather?.apparentTemperature);
-  const currentKey =
-    operation && (operation.kind === 'swap-outfit' || operation.kind === 'feedback-swap')
-      ? normalizeSet(operation.currentGarmentIds)
-      : null;
-
   const currentIdSet = new Set(operation?.currentGarmentIds ?? []);
   const latestFeedback = conditions.feedback?.[conditions.feedback.length - 1];
 
@@ -371,46 +351,56 @@ export function recommendLocally(input: AIRecommendationInput): AIRecommendation
   const wantsLayering = ['叠穿', '外套', '风衣', '西装', '夹克'].some(word => signals.positiveCombined.includes(word));
   type Candidate = { items: Garment[]; key: string; score: number };
   let best: Candidate | undefined;
-  let current: Candidate | undefined;
-  for (const items of outfits) {
-    const key = normalizeSet(items.map(item => item.id));
-    const baseScore =
-      items.reduce((sum, item) => sum + scores.get(item)!, 0) / items.length +
-      colorHarmonyScore(items);
+  const pinnedCoat = wardrobe.some(item => item.category === 'outerwear' && selection.keep.includes(item.id));
+  const allowCoat = pinnedCoat || wantsLayering || (conditions.weather?.apparentTemperature ?? 20) < 24;
+  // 每类先比较评分靠前的单品，避免 200 件衣物一次遍历数百万种组合。
+  // 如果这一组都看过了，再扩大范围，不能把候选截断误报为「没有更多」。
+  const ranked = [...wardrobe].sort((a, b) => scores.get(b)! - scores.get(a)! || a.id.localeCompare(b.id));
+  for (let limit = 9; !best; limit *= 2) {
+    const counts = new Map<Category, number>();
+    const shortlist = ranked.filter(g => {
+      const count = (counts.get(g.category) ?? 0) + 1;
+      counts.set(g.category, count);
+      return count <= limit;
+    });
+    for (const items of enumerateValidOutfits(shortlist, warmth.needOuterwear || pinnedCoat, allowCoat)) {
+      const key = combinationKey(items.map(item => item.id));
+      if (seen.has(key)) continue;
+      const baseScore =
+        items.reduce((sum, item) => sum + scores.get(item)!, 0) / items.length +
+        colorHarmonyScore(items);
 
-    // 温差与外套数量微调：非寒冷天气默认不强制套外套，除非用户明确提到叠穿/外套/风衣/西装/夹克。
-    const hasCoat = items.some(item => item.category === 'outerwear');
-    let coatBonus = 0;
-    if (warmth.needOuterwear) {
-      coatBonus = hasCoat ? 2.8 : -2.0;
-    } else if (wantsLayering) {
-      coatBonus = hasCoat ? 3.2 : -0.8;
-    } else if (conditions.weather && conditions.weather.apparentTemperature >= 21) {
-      coatBonus = hasCoat ? -2.2 : 0.8;
-    }
+      // 温差与外套数量微调：非寒冷天气默认不强制套外套，除非用户明确提到叠穿/外套/风衣/西装/夹克。
+      const hasCoat = items.some(item => item.category === 'outerwear');
+      let coatBonus = 0;
+      if (warmth.needOuterwear) {
+        coatBonus = hasCoat ? 2.8 : -2.0;
+      } else if (wantsLayering) {
+        coatBonus = hasCoat ? 3.2 : -0.8;
+      } else if (conditions.weather && conditions.weather.apparentTemperature >= 21) {
+        coatBonus = hasCoat ? -2.2 : 0.8;
+      }
 
-    // 换一套/反馈重搭时，鼓励与当前套有明显差异。
-    let diversityBonus = 0;
-    if (currentKey) {
-      const overlap = items.filter(item => currentIdSet.has(item.id)).length;
-      diversityBonus = -overlap * (latestFeedback?.choice === 'dislike' ? 1.8 : 0.9);
-    }
+      // 换一套/反馈重搭时，鼓励与当前套有明显差异。
+      let diversityBonus = 0;
+      if (operation) {
+        const overlap = items.filter(item => currentIdSet.has(item.id)).length;
+        diversityBonus = -overlap * (latestFeedback?.choice === 'dislike' ? 1.8 : 0.9);
+      }
 
-    const score = baseScore + coatBonus + diversityBonus;
-    if (key === currentKey) {
-      current = { items, key, score };
-    } else if (!best || score > best.score || (score === best.score && key.localeCompare(best.key) < 0)) {
-      best = { items, key, score };
+      const score = baseScore + coatBonus + diversityBonus + (ratings.get(key) ?? 0);
+      if (!best || score > best.score || (score === best.score && key.localeCompare(best.key) < 0)) {
+        best = { items, key, score };
+      }
     }
+    if (shortlist.length === ranked.length) break;
   }
-  const chosen = best ?? current;
-  if (!chosen) {
-    throw new Error('当前可用衣橱不足以组成完整搭配，需要上衣、下装和鞋，或连衣裙和鞋。');
-  }
-
+  if (!best) throw new ChoiceError('符合条件的搭配都看过了。可以回看本轮，或调整条件重新生成。', 'NO_ALTERNATIVE');
+  const garmentIds = best.items.map(item => item.id);
+  validate(garmentIds);
   return {
-    garmentIds: chosen.items.map(item => item.id),
-    reason: buildOutfitReason(chosen.items, conditions, signals, operation),
+    garmentIds,
+    reason: buildOutfitReason(best.items, conditions, signals, operation),
     knowledgeVersion: 'local-smart-v1'
   };
 }

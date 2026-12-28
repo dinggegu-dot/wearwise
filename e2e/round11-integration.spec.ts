@@ -42,7 +42,7 @@ test('虚线相框支持加号、文字与键盘，取消保持当前草稿', as
 test('同一张多衣物图可分别框选上下装，白底、识别和重试用同一目标', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await mockWeather(page);
-  await page.route('**/api/capabilities', route => route.fulfill({ json: { recognition: { available: true } } }));
+  await page.route('**/api/capabilities', route => route.fulfill({ json: { background: { available: true }, recognition: { available: true } } }));
   const backgrounds: Buffer[] = [], recognized: Buffer[] = [];
   await page.route('**/api/background/remove', async route => {
     const image = await uploadedImage(route);

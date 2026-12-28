@@ -6,6 +6,7 @@
  * - 仅在用户主动填写 Key 后，由浏览器直连 https://openrouter.ai/api/v1/chat/completions；
  * - 未填写 Key 时默认走 100% 本地免 Key 引擎。
  */
+import { objectiveAnalysis } from '@/modules/inspiration/summaries';
 import type { AIRecommendationInput, AIRecommendationResult } from '@/modules/recommendation/ai-client';
 import type { InspirationInput } from '@/modules/inspiration';
 
@@ -103,6 +104,9 @@ export async function callByokRecommendation(
     input.operation?.kind === 'swap-outfit' || input.operation?.kind === 'feedback-swap'
       ? `重要：请返回与当前组合 [${input.operation.currentGarmentIds.join(', ')}] 不同的新组合。`
       : '',
+    'outfitFeedback 只对完全相同的一套搭配有效，优先考虑 like，尽量避开 dislike，不能视为对单件的评价。本次明确要求优先。',
+    'selection.keep 中的 ID 必须全部入选，avoid 和 avoidCategories 不可入选。walking 是用户对鞋的步行备注，rubs 表示磨脚。',
+    input.seen?.length ? '禁止重复以下组合（顺序无关）' + JSON.stringify(input.seen.slice(-30)) : '',
     `衣橱：${JSON.stringify(garments)}`,
     `条件：${JSON.stringify(input.conditions)}`
   ]
@@ -162,7 +166,7 @@ export async function callByokInspiration(
           content: [
             {
               type: 'text',
-              text: '请分析这张穿搭灵感图的配色、风格、版型、层次和场景，仅返回 JSON：{"name":"简短中文标题","tags":[{"text":"标签","kind":"color|style|fit|layering|scene"}],"analysis":"80字内中文分析，末尾包含一句“我喜欢……”便于归纳偏好"}。'
+              text: '请分析这张穿搭灵感图的配色、风格、版型、层次和场景，仅返回 JSON：{"name":"简短中文标题","tags":[{"text":"标签","kind":"color|style|fit|layering|scene"}],"analysis":"80字内客观描述，仅写可见特征，不推断或代写用户喜好"}。'
             },
             { type: 'image_url', image_url: { url: dataUrl } }
           ]
@@ -179,7 +183,7 @@ export async function callByokInspiration(
   if (!content) throw new Error('OpenRouter 未返回灵感分析内容。');
   const parsed = extractJsonObject(content);
   const name = typeof parsed.name === 'string' && parsed.name.trim() ? parsed.name.trim() : '穿搭灵感参考';
-  const analysis = typeof parsed.analysis === 'string' && parsed.analysis.trim() ? parsed.analysis.trim() : '整体配色协调，层次自然。我喜欢简约耐看的配色。';
+  const analysis = typeof parsed.analysis === 'string' && parsed.analysis.trim() ? objectiveAnalysis(parsed.analysis.trim()) : '请对照原图确认配色和层次。';
   const validKinds = new Set(['color', 'style', 'fit', 'layering', 'scene']);
   const tags = Array.isArray(parsed.tags)
     ? parsed.tags
@@ -190,7 +194,7 @@ export async function callByokInspiration(
         }))
         .filter(t => t.text.length > 0)
         .slice(0, 12)
-    : [{ text: '简约风', kind: 'style' as const }];
+    : [];
 
   return { name, tags, analysis };
 }

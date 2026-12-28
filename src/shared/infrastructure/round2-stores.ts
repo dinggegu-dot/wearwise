@@ -1,12 +1,12 @@
 import { inspirationSchema, type Inspiration, type InspirationPatch, type InspirationStore } from '@/modules/inspiration';
 import { preferenceSchema, type Preference, type PreferencePatch, type PreferenceStore, type SummaryCandidate } from '@/modules/preferences';
 import {
-  appliedConditionsSchema, outfitResultSchema, stateKeys, stateSchemas, type AdjustmentKind, type FeedbackDraft, type HomeState,
-  type OutfitResult, type RoundState, type SessionStore, type SettingsDraft
+  sameConditions, defaultSettingsDraft, feedbackDraftSchema, appliedConditionsSchema, outfitResultSchema, stateKeys, stateSchemas, type AdjustmentKind, type FeedbackDraft, type HomeState,
+  type OutfitResult, type RoundState, type SessionStore, type SettingsDraft, type WriteGuard
 } from '@/modules/session';
 import { availability, garmentSchema, isCandidate, type Media } from '@/modules/wardrobe';
 import type { City } from '@/modules/weather';
-import { imageInUse, imageTables, type WearWiseDatabase } from '@/shared/infrastructure/database';
+import { releaseImages, imageTables, type WearWiseDatabase } from '@/shared/infrastructure/database';
 
 type StateKey = keyof typeof stateSchemas;
 async function readState<K extends StateKey>(db: WearWiseDatabase, key: K) {
@@ -18,9 +18,6 @@ async function readState<K extends StateKey>(db: WearWiseDatabase, key: K) {
 }
 async function writeState<K extends StateKey>(db: WearWiseDatabase, key: K, value: unknown) {
   await db.state.put({ key, value: stateSchemas[key].parse(value) });
-}
-async function releaseImages(db: WearWiseDatabase, ids: Iterable<string>) {
-  for (const id of new Set(ids)) if (!await imageInUse(db, id)) await db.media.delete(id);
 }
 
 // —————————————————— 灵感 ——————————————————
@@ -178,9 +175,16 @@ export class DexieSessionStore implements SessionStore {
   getCity() { return readState(this.db, stateKeys.city) as Promise<City | undefined>; }
   async setCity(city: City) { await this.db.transaction('rw', this.db.state, () => writeState(this.db, stateKeys.city, city)); }
   getSettingsDraft() { return readState(this.db, stateKeys.settingsDraft); }
-  async saveSettingsDraft(draft: SettingsDraft) {
+  async saveSettingsDraft(draft: SettingsDraft, expected?: SettingsDraft, reference?: Media) {
     await this.db.transaction('rw', imageTables(this.db), async () => {
       const previous = await readState(this.db, stateKeys.settingsDraft);
+      if (expected && !sameConditions(previous ?? defaultSettingsDraft(),expected))
+        throw new Error('另一页已修改穿搭要求。未覆盖原草稿，请刷新后再编辑。');
+      // 同一次写入保存新图片和所属草稿，避免中途报错或关闭页面留下孤立图片。
+      if (reference) {
+        if (!(reference.blob instanceof Blob) || !draft.preference.imageIds.includes(reference.id)) throw new Error('请先确认要使用的参考图。');
+        await this.db.media.add(reference);
+      }
       for (const id of draft.preference.imageIds) if (!await this.db.media.get(id)) throw new Error('参考图不存在，请重新上传');
       await writeState(this.db, stateKeys.settingsDraft, draft);
       // 草稿和本轮已应用条件都不再引用的参考图才释放。
@@ -206,32 +210,49 @@ export class DexieSessionStore implements SessionStore {
     if (items.some(g => !g)) throw new Error('搭配中的衣物不存在，请重新生成。');
     return items.map(g => garmentSchema.parse(g));
   }
-  async commitNewRound(input: { roundId: string; applied: RoundState['applied']; result: OutfitResult }, now: Date) {
+  async commitNewRound(input: Parameters<SessionStore['commitNewRound']>[0], now: Date) {
     const result = outfitResultSchema.parse(input.result), applied = appliedConditionsSchema.parse(input.applied);
     if (result.surface !== 'recommendations' || result.roundId !== input.roundId) throw new Error('结果与本轮不一致');
     return this.db.transaction('rw', imageTables(this.db), async () => {
       await this.requireCandidates(result.garmentIds, now);
       if (applied.preference) for (const id of applied.preference.imageIds) if (!await this.db.media.get(id)) throw new Error('参考图不存在，请重新上传');
       const previous = await readState(this.db, stateKeys.round);
+      const guard = input.guard;
+      if (guard?.previous) {
+        const [draft, feedback, city] = await Promise.all([
+          readState(this.db, stateKeys.settingsDraft), readState(this.db, stateKeys.feedbackDraft), readState(this.db, stateKeys.city)
+        ]);
+        if ((previous?.roundId ?? null) !== guard.previous.roundId || (previous?.revision ?? 0) !== guard.revision ||
+          JSON.stringify(draft ?? null) !== JSON.stringify(guard.previous.draft) ||
+          JSON.stringify(feedback ?? null) !== JSON.stringify(guard.previous.feedback) ||
+          (applied.weather && city !== applied.weather.city)) {
+          throw new Error('其他页面已修改条件、搭配或反馈。已保留较新的内容，请刷新后重新生成。');
+        }
+        await this.checkVersions(guard, result.garmentIds);
+      }
       await this.db.results.add(result);
       const round: RoundState = { roundId: input.roundId, applied, currentResultId: result.id, adjustments: [], feedback: [], startedAt: now.toISOString(), revision: (previous?.revision ?? 0) + 1 };
       await writeState(this.db, stateKeys.round, round);
       // 新轮成功：清除旧轮结果、调整记录、单次反馈与反馈草稿；长期永久反馈条目不受影响。
       await this.db.state.delete(stateKeys.feedbackDraft);
       if (previous) {
+        const obsolete = await this.db.results.where('roundId').equals(previous.roundId).toArray();
         await this.db.results.where('roundId').equals(previous.roundId).delete();
-        await releaseImages(this.db, previous.applied.preference?.imageIds ?? []);
+        await releaseImages(this.db, [...(previous.applied.preference?.imageIds ?? []), ...obsolete.flatMap(r => r.snapshots.map(s => s.imageId))]);
       }
       return round;
     });
   }
-  async commitAdjustment(input: { expectedRoundId: string; kind: AdjustmentKind; targetGarmentId?: string; result: OutfitResult }, now: Date) {
+  async commitAdjustment(input: Parameters<SessionStore['commitAdjustment']>[0], now: Date) {
     const result = outfitResultSchema.parse(input.result);
     return this.db.transaction('rw', this.db.state, this.db.results, this.db.garments, async () => {
       const round = await readState(this.db, stateKeys.round);
       if (!round || round.roundId !== input.expectedRoundId || result.roundId !== round.roundId || result.surface !== 'recommendations') throw new Error('本轮已变化，请刷新后重试。');
+      if (input.guard && input.guard.revision !== round.revision) throw new Error('本轮已变化，已保留新结果，请刷新后再换。');
       const current = await this.db.results.get(round.currentResultId); if (!current) throw new Error('当前搭配不存在，请重新生成。');
       await this.checkReplacement(current, result, input.kind, input.targetGarmentId, now);
+      if (input.guard) await this.checkVersions(input.guard, input.kind === 'swap-item'
+        ? result.garmentIds.filter(id => !current.garmentIds.includes(id)) : result.garmentIds);
       await this.db.results.add(result);
       const next: RoundState = { ...round, currentResultId: result.id, revision: round.revision + 1,
         adjustments: [...round.adjustments, { id: crypto.randomUUID(), kind: input.kind, fromResultId: current.id, toResultId: result.id, ...(input.targetGarmentId ? { targetGarmentId: input.targetGarmentId } : {}), at: now.toISOString() }] };
@@ -244,6 +265,8 @@ export class DexieSessionStore implements SessionStore {
       const round = await readState(this.db, stateKeys.round);
       if (!round || round.roundId !== input.expectedRoundId) throw new Error('本轮已变化，反馈未保存，请重试。');
       if (round.feedback.some(f => f.id === input.feedbackId)) return round;
+      if (input.expectedDraft !== undefined && input.resultId !== round.currentResultId) throw new Error('当前搭配已变化，反馈未提交，请刷新后重试。');
+      await this.checkFeedbackDraft(input.expectedDraft);
       const result = await this.db.results.get(input.resultId);
       if (!result || result.roundId !== round.roundId) throw new Error('搭配不存在，反馈未保存，请重试。');
       if (input.preference) await this.db.preferences.add(preferenceSchema.parse(input.preference));
@@ -252,46 +275,78 @@ export class DexieSessionStore implements SessionStore {
         id: input.feedbackId, resultId: input.resultId, choice: input.choice, reason: input.reason, scope: input.scope,
         ...(input.preference ? { preferenceId: input.preference.id } : {}), order, savedAt: new Date().toISOString() }] };
       await writeState(this.db, stateKeys.round, next);
-      await this.db.state.delete(stateKeys.feedbackDraft);
+      const pending = await readState(this.db,stateKeys.feedbackDraft);
+      if (pending?.roundId === input.expectedRoundId && pending.resultId === input.resultId)
+        await this.db.state.delete(stateKeys.feedbackDraft);
       return next;
     });
   }
-  async saveFeedbackDraft(draft: FeedbackDraft) {
+  private async checkFeedbackDraft(expected?: FeedbackDraft | null) {
+    if (expected === undefined) return;
+    const current = await readState(this.db,stateKeys.feedbackDraft);
+    if (JSON.stringify(current ?? null) !== JSON.stringify(expected ? feedbackDraftSchema.parse(expected) : null))
+      throw new Error('另一页修改了反馈草稿，请刷新后再操作。');
+  }
+  async saveFeedbackDraft(draft: FeedbackDraft, expected?: FeedbackDraft | null) {
     await this.db.transaction('rw', this.db.state, async () => {
       const round = await readState(this.db, stateKeys.round);
-      if (!round || round.roundId !== draft.roundId) throw new Error('本轮已变化，请刷新后重试。');
+      if (!round || round.roundId !== draft.roundId || round.currentResultId !== draft.resultId) throw new Error('本轮已变化，请刷新后重试。');
+      await this.checkFeedbackDraft(expected);
       await writeState(this.db, stateKeys.feedbackDraft, draft);
     });
   }
-  async clearFeedbackDraft() { await this.db.state.delete(stateKeys.feedbackDraft); }
+  async clearFeedbackDraft(expected?: FeedbackDraft | null) {
+    await this.db.transaction('rw',this.db.state,async () => {
+      await this.checkFeedbackDraft(expected);
+      await this.db.state.delete(stateKeys.feedbackDraft);
+    });
+  }
   async readHome() {
     return this.db.transaction('r', this.db.state, this.db.results, async () => {
       const home = await readState(this.db, stateKeys.home);
-      const current = home ? await this.db.results.get(home.currentResultId) : undefined;
-      return { home, current: current ? outfitResultSchema.parse(current) : undefined };
+      if (!home) return { home, current: undefined };
+      const results = (await this.db.results.where('surface').equals('home').toArray())
+        .map(item => outfitResultSchema.parse(item)).sort((a,b) => a.createdAt.localeCompare(b.createdAt));
+      return { home, current: results.find(r => r.id === home.currentResultId), results };
     });
   }
-  async commitHome(input: { kind: 'generate' | AdjustmentKind; expectedResultId?: string | null; targetGarmentId?: string; result: OutfitResult }, now: Date) {
+  async commitHome(input: Parameters<SessionStore['commitHome']>[0], now: Date) {
     const result = outfitResultSchema.parse(input.result);
     if (result.surface !== 'home' || result.roundId !== null) throw new Error('结果不属于首页');
-    return this.db.transaction('rw', this.db.state, this.db.results, this.db.garments, async () => {
+    return this.db.transaction('rw', imageTables(this.db), async () => {
       const home = await readState(this.db, stateKeys.home);
+      if (input.guard && ((home?.revision ?? 0) !== input.guard.revision || (await readState(this.db, stateKeys.city)) !== result.basis.weather?.city))
+        throw new Error('首页搭配或城市已变化，已保留原结果，请刷新后重试。');
+      let oldImages: string[] = [];
       let adjustments: HomeState['adjustments'] = [];
       if (input.kind === 'generate') {
         if (input.expectedResultId !== undefined && home?.currentResultId !== (input.expectedResultId ?? undefined)) throw new Error('首页搭配已变化，请刷新后重试。');
         await this.requireCandidates(result.garmentIds, now);
+        if (input.guard) await this.checkVersions(input.guard, result.garmentIds);
+        oldImages = (await this.db.results.where('surface').equals('home').toArray()).flatMap(r => r.snapshots.map(s => s.imageId));
         await this.db.results.where('surface').equals('home').delete();
       } else {
         if (!home || home.currentResultId !== input.expectedResultId) throw new Error('首页搭配已变化，请刷新后重试。');
         const current = await this.db.results.get(home.currentResultId); if (!current) throw new Error('当前搭配不存在，请重新生成。');
         await this.checkReplacement(current, result, input.kind, input.targetGarmentId, now);
+      if (input.guard) await this.checkVersions(input.guard, input.kind === 'swap-item'
+        ? result.garmentIds.filter(id => !current.garmentIds.includes(id)) : result.garmentIds);
         adjustments = [...home.adjustments, { id: crypto.randomUUID(), kind: input.kind, fromResultId: current.id, toResultId: result.id, ...(input.targetGarmentId ? { targetGarmentId: input.targetGarmentId } : {}), at: now.toISOString() }];
       }
       await this.db.results.add(result);
-      const next: HomeState = { currentResultId: result.id, adjustments, revision: (home?.revision ?? 0) + 1, updatedAt: now.toISOString() };
+      const applied = input.kind === 'generate' ? input.applied : home?.applied;
+      const next: HomeState = { ...(applied && { applied }), currentResultId: result.id, adjustments, revision: (home?.revision ?? 0) + 1, updatedAt: now.toISOString() };
       await writeState(this.db, stateKeys.home, next);
+      await releaseImages(this.db, oldImages);
       return next;
     });
+  }
+  /** 在落库事务中复查发起请求时的版本，避免把旧理由配到刚改过的照片上。 */
+  private async checkVersions(guard: WriteGuard, ids: string[]) {
+    const revisions = new Map(guard.versions);
+    const items = await this.db.garments.bulkGet(ids);
+    if (items.some(item => !item || revisions.get(item.id) !== (item.revision ?? 1)))
+      throw new Error('生成期间衣物已修改，已保留原搭配，请重试。');
   }
   /** 新整套：全部衣物须当前可用。 */
   private async requireCandidates(ids: string[], now: Date) {

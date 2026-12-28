@@ -5,7 +5,7 @@ import { backgroundResult, confirmSingleTarget } from './helpers/background';
 const sample = path.resolve('tests/fixtures/synthetic-shirt.jpg');
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('wearwise-mode', 'real'));
-  await page.route('**/api/capabilities', route => route.fulfill({ json: { recognition: { available: true } } }));
+  await page.route('**/api/capabilities', route => route.fulfill({ json: { background: { available: true }, recognition: { available: true } } }));
 });
 
 test('在线白底 HTTP 200 无效结果不能保存；只重试白底并持久化新版识别四字段', async ({ page }) => {

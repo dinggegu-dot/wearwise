@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { validateStoredPhoto } from '@/modules/media/browser-image-processor';
 import type { Media } from '@/modules/wardrobe';
 
 export const inspirationTagKindSchema = z.enum(['color', 'style', 'fit', 'layering', 'scene']);
@@ -37,11 +38,15 @@ export class InspirationService {
   image(id: string) { return this.media.get(id); }
   /** 保存用户确认后的灵感：图片、名称、标签和分析。requestId 相同的重试只保存一次。 */
   async create(input: InspirationInput, image: Blob, requestId = crypto.randomUUID()) {
+    if (image.size > 12 * 1024 * 1024) throw new Error('灵感图片不能超过 12 MB。');
+    if (typeof createImageBitmap === 'function') await validateStoredPhoto(image);
     const now = new Date().toISOString(), imageId = crypto.randomUUID();
     const record = inspirationSchema.parse({ ...input, tags: dedupeTags(input.tags), id: requestId, imageId, revision: 1, createdAt: now, updatedAt: now });
     return this.store.createOnce(record, { id: imageId, blob: image });
   }
   async update(id: string, patch: InspirationPatch, expectedRevision?: number, image?: Blob) {
+    if (image && image.size > 12 * 1024 * 1024) throw new Error('灵感图片不能超过 12 MB。');
+    if (image && typeof createImageBitmap === 'function') await validateStoredPhoto(image);
     const previous = await this.store.get(id);
     if (!previous) throw new Error('灵感不存在，请刷新后重试');
     return this.store.update(id, expectedRevision ?? previous.revision, patch.tags ? { ...patch, tags: dedupeTags(patch.tags) } : patch, image ? { id: crypto.randomUUID(), blob: image } : undefined);

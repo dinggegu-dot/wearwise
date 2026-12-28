@@ -1,4 +1,5 @@
 import './globals.css';
+import './decisions.css';
 import { ModeProvider } from '@/composition/mode-provider';
 import type { Metadata } from 'next';
 export const metadata: Metadata = { title: 'WearWise', description: '让每天的穿搭更轻松' };

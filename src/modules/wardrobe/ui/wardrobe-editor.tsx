@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { createServices, Mode } from '@/composition';
+import { useMode } from '@/composition/mode-provider';
 import { illustration } from '@/composition';
 import { DEMO_RAW_GARMENT_SAMPLES, createDemoFile, demoAssetUrl, findDemoRawSample, type DemoRawGarmentSample } from '@/modules/demo';
 import type { Category, Garment } from '..';
@@ -35,8 +36,13 @@ async function prepareDemoRawSample(
 }
 
 function useQueue(services: Services, mode: Mode, item?: Garment) {
-  const online = mode === 'real' && !IS_STATIC_PAGES;
-  const allowDemoRaw = mode === 'demo' || IS_STATIC_PAGES;
+  const { backgroundOnline, recognitionOnline } = useMode();
+  // 弹窗打开时确定处理方式。请求途中能力变化，也不能让说明与实际上传位置不一致。
+  const [{ online, recognition }] = useState(() => ({
+    online: mode === 'real' && !IS_STATIC_PAGES && backgroundOnline,
+    recognition: mode === 'real' && !IS_STATIC_PAGES && recognitionOnline
+  }));
+  const allowDemoRaw = mode === 'demo';
   const [queue] = useState(() => new UploadTasks({
     requireTarget: online,
     prepare: (file, signal, validated, crop) => {
@@ -44,12 +50,12 @@ function useQueue(services: Services, mode: Mode, item?: Garment) {
       if (sample) return prepareDemoRawSample(sample, file, signal, validated);
       return prepareImage(file, signal, validated, online ? removeBackgroundOnline : undefined, crop);
     },
-    canRecognize: online
+    canRecognize: recognition
       ? () => true
       : allowDemoRaw
         ? file => Boolean(findDemoRawSample(file))
         : undefined,
-    recognize: online
+    recognize: recognition
       ? (blob, signal) => services.recognition.recognize(blob, signal)
       : allowDemoRaw
         ? async (_blob, signal, file) => {
@@ -65,11 +71,13 @@ function useQueue(services: Services, mode: Mode, item?: Garment) {
   }));
   useEffect(() => { queue.activate(); return () => queue.dispose(); }, [queue]);
   const tasks = useSyncExternalStore(queue.subscribe, queue.snapshot, queue.snapshot);
-  return { queue, tasks };
+  const processing = online && recognition ? '云端白底与识别' : online ? '云端白底，手动确认资料' :
+    recognition ? '本机白底，云端识别' : '本机处理，手动确认资料';
+  return { queue, tasks, processing, paid: online || recognition };
 }
 const hint = '支持 JPG、PNG、WebP，每张不超过 10 MB；原图仅用于本次处理，保存后保留白底图与确认信息。';
 export function WardrobeEditor({ services, mode, category, item, onClose, onSaved, setLocked }: EditorProps) {
-  const { queue, tasks } = useQueue(services, mode, item);
+  const { queue, tasks, processing, paid } = useQueue(services, mode, item);
   const task = tasks[0];
   const photoInput = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState<WardrobeDraft>(() => item ? draftFromGarment(item) : blankDraft(category));
@@ -108,7 +116,7 @@ export function WardrobeEditor({ services, mode, category, item, onClose, onSave
       setLoadingSampleId('');
     }
   };
-  const showRawSamples = !item && (mode === 'demo' || IS_STATIC_PAGES);
+  const showRawSamples = !item && mode === 'demo';
   const save = async (event: React.FormEvent) => {
     event.preventDefault(); if (busyRef.current) return;
     busyRef.current = true; setBusy(true); setLocked(true); setError('');
@@ -160,10 +168,12 @@ export function WardrobeEditor({ services, mode, category, item, onClose, onSave
           </div>
         )}
         <p className="muted upload-hint">{hint}</p>
-        {mode === 'real' && process.env.NEXT_PUBLIC_RUNTIME_TARGET !== 'pages' && <p className="muted upload-hint">上传照片会通过 OpenRouter 进行云端白底与识别，通常每张涉及两次付费请求。</p>}
+        <p className="muted upload-hint">{processing}。{paid && '使用 OpenRouter 可能产生费用。'}</p>
         {task && item && <button type="button" className="secondary-button" disabled={busy} onClick={() => { setDraft(task.draft); queue.remove(task.id); }}>放弃新图片，保留原有白底图</button>}
       </div>
-      <WardrobeFields draft={current} edit={edit} disabled={busy}/>
+      <div className="ww-entry-fields">
+        <WardrobeFields draft={current} edit={edit} disabled={busy} quickAdd={!item && !task}/>
+      </div>
       <div className="editor-footer">
         {(error || task?.saveError) && <p id="wardrobe-form-error" className="inline-error" role="alert">{error || task?.saveError}</p>}
         <p className="muted">请检查图片及全部资料后确认保存。</p><div className="wardrobe-actions"><button type="button" disabled={busy} onClick={onClose}>取消</button><button className="r5-primary" type="submit" disabled={busy || (!!task && task.status !== 'ready')}>{busy ? '保存中…' : '确认保存'}</button></div>
@@ -173,7 +183,7 @@ export function WardrobeEditor({ services, mode, category, item, onClose, onSave
 }
 const statusLabels = { 'awaiting-target': '待确认目标衣物', queued: '等待处理', processing: '处理中', ready: '处理成功', failed: '处理失败', saving: '保存中', saved: '已加入衣橱' };
 export function BatchEditor({ services, mode, category, onClose, onSaved, setLocked }: Omit<EditorProps, 'item'>) {
-  const { queue, tasks } = useQueue(services, mode);
+  const { queue, tasks, processing, paid } = useQueue(services, mode);
   const [active, setActive] = useState<string>(), [viewOnly, setViewOnly] = useState(false);
   const [busy, setBusy] = useState(false), busyRef = useRef(false);
   const [error, setError] = useState('');
@@ -194,7 +204,7 @@ export function BatchEditor({ services, mode, category, onClose, onSaved, setLoc
       const files = Array.from(event.target.files ?? []); event.target.value = ''; if (!files.length) return;
       try { queue.add(files, category); setError(''); } catch (error) { setError(error instanceof Error ? error.message : '无法选择图片。'); }
     }}/></label>
-    <p className="muted upload-hint">{hint}{mode === 'real' && process.env.NEXT_PUBLIC_RUNTIME_TARGET !== 'pages' ? ' 每张会进行云端白底与识别，可能产生费用；请逐件核对后保存。' : ' 当前使用本机白底与手动确认资料。'}</p>
+    <p className="muted upload-hint">{hint}{processing}。{paid && '云端服务可能产生费用。'}</p>
     {error && <p role="alert" className="inline-error">{error}</p>}
     {!tasks.length && <div className="batch-empty">选择照片，开始整理这一批衣物。</div>}
     {waiting.length > 1 && <button type="button" className="secondary-button" disabled={busy} onClick={() => {
