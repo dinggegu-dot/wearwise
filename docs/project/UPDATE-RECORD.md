@@ -1,5 +1,11 @@
 # 本轮更新记录
 
+## 2026 年 12 月 28 日 · 首页先展示搭配
+
+[四季试搭 #52](https://github.com/dinggegu-dot/wearwise/pull/52) 已[发布](https://github.com/dinggegu-dot/wearwise/actions/runs/52313353723)。对该版本的空缓存实测发现，首页需要等待 13 张示例照片和本机事务，限速下九张图片触发超时。
+
+[首次打开 #53](https://github.com/dinggegu-dot/wearwise/issues/53) 将示例外观与数据初始化分开，保留原本的离线修复、分库和按需识别。衣志能先读，视频能先看，照片等待解码时保持原位。独立复核还发现示例库异常时会自动打开真实衣橱，已改为只读并提供重试。见[验收和回退说明](INSTANT-HOME-RESULTS.md)。
+
 ## 2026 年 12 月 28 日 · 从实穿带入四季试搭
 
 [拍照与续传 #50](https://github.com/dinggegu-dot/wearwise/pull/50) 通过[远端检查](https://github.com/dinggegu-dot/wearwise/actions/runs/52307401365)并[发布](https://github.com/dinggegu-dot/wearwise/actions/runs/52309771480)后，本次工作以 `291278f` 为基线。正式站重新核对八套男装、实穿天数和闲置数量，影片可跳至第 47 秒。
