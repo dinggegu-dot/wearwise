@@ -122,6 +122,11 @@ export function InspirationPage() {
     finally { if (current === sequence.current && active.current) setStatus('idle'); }
   };
   const trySampleInspiration = async (target?: DemoInspirationSample) => {
+    if (saving.current) return;
+    const current = ++sequence.current;
+    controller.current?.abort();
+    const request = new AbortController();
+    controller.current = request;
     setError('');
     try {
       const existingNames = new Set(items.map(item => item.name));
@@ -129,13 +134,14 @@ export function InspirationPage() {
         target ??
         DEMO_INSPIRATION_SAMPLES.find(sample => !existingNames.has(sample.preset.name)) ??
         DEMO_INSPIRATION_SAMPLES[1];
-      const response = await fetch(demoAssetUrl(picked.assetPath));
+      const response = await fetch(demoAssetUrl(picked.assetPath),{signal:request.signal});
       if (!response.ok) throw new Error('示例灵感图片加载失败。');
       const blob = await response.blob();
+      if (request.signal.aborted || sequence.current!==current || !active.current) return;
       const sampleFile = createDemoFile(picked, blob);
       choose(sampleFile);
     } catch (cause) {
-      if (active.current) setError(cause instanceof Error ? cause.message : '示例灵感图片加载失败，请直接上传本地图片。');
+      if (active.current && sequence.current===current && !request.signal.aborted) setError(cause instanceof Error ? cause.message : '示例灵感图片加载失败，请直接上传本地图片。');
     }
   };
   const save = async () => {
@@ -160,26 +166,19 @@ export function InspirationPage() {
       <p>{remote ? '选择或更换图片后，原图会发给 OpenRouter 分析，可能产生费用。单张上限 4 MB。' :
         '图片仅在本机取色，可手动补充风格与穿法。单张上限 12 MB。'}</p>
     </div>}
-    {showSampleStrip && availableSamples.length > 0 && (
-      <section className="insp-sample-strip" aria-label="免备图试玩穿搭灵感分析">
-        <div>
-          <strong>从一张示例穿搭开始</strong>
-          <p>选择一张实拍图，看看示例里的配色和叠穿。可以修改再保存。</p>
-        </div>
-        <div className="insp-sample-cards">
-          {availableSamples.map(sample => (
-            <button key={sample.id} type="button" className="insp-sample-btn" disabled={status === 'saving'} onClick={() => void trySampleInspiration(sample)}>
-              <img src={demoAssetUrl(sample.assetPath)} alt={sample.label} />
-              <span><b>{sample.label}</b><small>查看示例</small></span>
-            </button>
-          ))}
-        </div>
-      </section>
-    )}
     {error && !open && <p role="alert" className="wardrobe-error">{error}</p>}
     {summaryError && <p role="alert" className="wardrobe-error">{summaryError} <button onClick={() => void reconcile().catch(() => setSummaryError('灵感归纳暂未更新，请重试。'))}>重试归纳</button></p>}
     {items.length === 0 && <div className="empty-state"><h2>还没有保存的穿搭灵感</h2><p>上传照片，核对配色或自己写搭配笔记。</p></div>}
-    <div className="inspiration-grid">{items.map(item => <Card key={item.id} item={item} useLook={() => referenceLook(item)} image={image} view={() => setViewing(item)} edit={() => void edit(item)} remove={() => void remove(item)} />)}</div>
+    <div className="inspiration-grid gallery-grid">{items.map(item => <Card key={item.id} item={item} useLook={() => referenceLook(item)} image={image} view={() => {sequence.current++; controller.current?.abort();setViewing(item);}} edit={() => void edit(item)} remove={() => void remove(item)} />)}
+      {showSampleStrip && availableSamples.map(sample=>
+        <button key={sample.id} type="button" className="gallery-sample" disabled={status==='saving'}
+          onClick={()=>void trySampleInspiration(sample)}>
+          <img src={demoAssetUrl(sample.assetPath)} alt=""/>
+          <span className="gallery-caption"><small>男装示例</small><strong>{sample.label}</strong>
+            <span>查看示例 ↗</span></span>
+        </button>
+      )}
+    </div>
     {reference && <Sheet title="按这张搭" close={() => setReference(undefined)}>
       <div className="ww-ref-choice">
         <h3>{reference.name}</h3><p>选出这次想借鉴的特点。只会添加到推荐草稿，不会把原图发给模型。</p>
@@ -191,7 +190,7 @@ export function InspirationPage() {
       <footer><button className="ww-primary" type="button" disabled={!selected.length || status==='saving'}
         onClick={() => void applyReference()}>带入穿搭推荐</button></footer>
     </Sheet>}
-    <p className="inspiration-page-note">保存后作为长期参考；图片保留至你主动删除。<br />图中服饰不会自动加入衣橱。</p>
+    <p className="inspiration-page-note">保存后作为长期参考，图片保留至你主动删除。<br />图中服饰不会自动加入衣橱。</p>
     {open && <div className="inspiration-backdrop"><section className="inspiration-dialog" role="dialog" aria-modal="true" aria-label={editing ? '编辑灵感' : '上传灵感'}>
       <div className="inspiration-dialog-heading"><h2>{editing ? '编辑穿搭灵感' : '添加穿搭灵感'}</h2><button className="inspiration-close-button" aria-label="关闭" disabled={status === 'saving'} onClick={close}><X size={24} /></button></div>
       <div className="inspiration-editor">

@@ -116,9 +116,9 @@ export function missingPieces(items: Pick<Garment, 'category'>[]) {
   const slots = new Set(items.map(g => g.category));
   const missing = [];
   if (!slots.has('dress')) {
-    if (!slots.has('top') && !slots.has('bottom')) missing.push('上衣和下装（或连衣裙）');
-    else if (!slots.has('top')) missing.push('上衣或连衣裙');
-    else if (!slots.has('bottom')) missing.push('下装或连衣裙');
+    if (!slots.has('top') && !slots.has('bottom')) missing.push('上衣和下装');
+    else if (!slots.has('top')) missing.push('上衣');
+    else if (!slots.has('bottom')) missing.push('下装');
   }
   if (!slots.has('shoes')) missing.push('鞋履');
   return missing.join('、');

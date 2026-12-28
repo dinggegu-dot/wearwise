@@ -24,12 +24,14 @@ import type {
 import { AIRecommendationClientError, type AIRecommendationConditions } from '../ai-client';
 import { RefreshCw, ArrowRight } from 'lucide-react';
 import Link from 'next/link';
+import { demoAssetUrl } from '@/modules/demo';
 import type { Garment } from '@/modules/wardrobe';
 import { DecisionActions } from '@/modules/wear-log/ui';
 import { beijingDate } from '@/shared/domain/beijing-date';
 import { ChoiceError, missingPieces } from '../choices';
 import { fixedForResult, MissingSupport, SelectionEditor, SelectionSummary } from './selection-editor';
 import { WeatherPanel } from '@/modules/weather/ui/weather-panel';
+import { RotationControl } from '@/modules/wear-log/rotation-ui';
 import { ConditionsPanel } from './conditions-panel';
 import { OutfitFlatLay } from './outfit-flat-lay';
 import { OutfitGarmentList } from './outfit-garment-list';
@@ -104,7 +106,7 @@ const OPERATION_LABELS: Record<PageOperation, string> = {
 
 export function RecommendationsPage() {
   const { mode, engine } = useMode();
-  const staticPages = process.env.NEXT_PUBLIC_RUNTIME_TARGET === 'pages';
+  const [presetNote,setPresetNote] = useState('');
   const [items,setItems] = useState<Garment[]>([]);
   const resultRef = useRef<HTMLDivElement>(null);
   const showResult = () => {
@@ -209,6 +211,7 @@ export function RecommendationsPage() {
       if (!saved) return Promise.resolve();
       if (gap) { setGap(undefined); setError(''); }
       settingsRef.current = next;
+      setPresetNote('');
       setSettings(next);
 
       const save = settingsSaveQueue.current
@@ -494,6 +497,7 @@ export function RecommendationsPage() {
   // 生成穿搭：只有提交成功才开始新一轮。
   const generate = async () => {
     if (!initialized || modalOpen) return;
+    setPresetNote('');
 
     const draft = settingsRef.current;
     const request = {
@@ -804,28 +808,29 @@ export function RecommendationsPage() {
     }
   };
 
-  // 一键应用典型演示场景：同步更新左侧四项条件草稿并立即生成穿搭。
+  // 快捷场景不改变记忆、天气授权。保留用户要求与已关闭的参考图，涉及图片或云端时只填草稿。
   const applyScenarioPreset = async (preset: ScenarioPreset) => {
     const base = settingsRef.current;
     if (!base || controlsDisabled) return;
+    const pref = base.preference;
+    const hasPictures = pref.imageIds.length > 0;
+    const previousPreset = pref.enabled && DEMO_SCENARIO_PRESETS.some(p =>
+      p.prefText === pref.text && JSON.stringify(p.styleTags) === JSON.stringify(pref.styleTags));
+    const preserve = hasPictures || (!previousPreset && (!!pref.text || !!pref.styleTags.length));
+    const next:SettingsDraft = {
+      ...base,
+      preference: preserve ? pref : { enabled:true, imageIds:[], styleTags:[...preset.styleTags], text:preset.prefText },
+      scene:{enabled:true, selected:preset.scene, custom:preset.customScene},
+      updatedAt:new Date().toISOString()
+    };
     try {
-      await updateSettings({
-        ...base,
-        memory: true,
-        weather: staticPages ? true : base.weather,
-        preference: {
-          ...base.preference,
-          enabled: true,
-          styleTags: [...preset.styleTags],
-          text: preset.prefText
-        },
-        scene: {
-          enabled: true,
-          selected: preset.scene,
-          custom: preset.customScene
-        },
-        updatedAt: new Date().toISOString()
-      });
+      await updateSettings(next);
+      if (settingsRef.current!==next || !mounted.current) return;
+      if (preserve || (engine!=='local' && engine!=='device')) {
+        const retained = preserve ? (pref.enabled?'已保留你的本次喜好。':'本次喜好仍然关闭。') : '';
+        setPresetNote('已选择「'+preset.label+'」。'+retained+'确认条件后点「生成穿搭」。');
+        return;
+      }
       await generate();
     } catch { /* 草稿保存失败已在 updateSettings 告知用户，保留现有搭配。 */ }
   };
@@ -880,6 +885,7 @@ export function RecommendationsPage() {
             <button type="button" className="ww-primary ww-generate" disabled={controlsDisabled} onClick={() => void generate()}>
               {operation === 'generate' ? '正在生成…' : '生成穿搭'}<ArrowRight size={16}/>
             </button>
+            {presetNote && <p role="status" className="ww-caption">{presetNote}</p>}
             {pending && <p className="ww-warning">条件有修改，生成后生效。换一套仍沿用当前条件。</p>}
             {(engine === 'cloud' || engine === 'byok') && <p className="ww-caption">生成会将候选单品和已开启的条件发给云端模型。</p>}
             {mode === 'demo' && <div className="ww-presets" aria-label="一键体验典型穿搭场景">
@@ -891,6 +897,7 @@ export function RecommendationsPage() {
           </> : <p>正在恢复设置…</p>}
         </aside>
         <aside className="ww-advanced" id="more-conditions">
+          {settings && <RotationControl services={services} disabled={controlsDisabled} memory={settings.memory} compact/>}
           {settings && <ConditionsPanel settings={settings} onChange={updateSettings} onAddImage={addPreferenceImage}
             onRemoveImage={removePreferenceImage} loadImage={loadImage}/>}
           <a className="ww-link ww-mobile-only" href="#compose">返回生成穿搭 ↑</a>
@@ -905,13 +912,17 @@ export function RecommendationsPage() {
           )}
 
           {!current && !busy && (
-            <div className="outfit-empty">
+            <div className={'outfit-empty'+(mode==='demo'?' editorial-empty':'')}>
+              {mode==='demo' && <img src={demoAssetUrl('refs/16_look_business.jpg')} alt="示例衣橱的通勤穿搭"/>}
+              <div>
               <h3>还没有穿搭推荐</h3>
 
               <p>
                 {missing ? '还缺可用的' + missing + '。' : '写下想穿什么，或直接从衣橱生成一套。'}
                 {missing && <Link href="/wardrobe" className="ww-link">去衣橱补充 <ArrowRight size={14}/></Link>}
               </p>
+              {mode==='demo' && <Link href="/journal#autumn" className="ww-link">从秋季西装开始 <ArrowRight size={14}/></Link>}
+              </div>
             </div>
           )}
 

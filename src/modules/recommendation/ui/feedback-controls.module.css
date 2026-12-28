@@ -1,7 +1,7 @@
 .button[aria-pressed='true'] {
-  background: #6d8066;
+  background: var(--ww-muted);
   color: #fff;
-  border-color: #6d8066;
+  border-color: var(--ww-muted);
 }
 
 .button:disabled {
@@ -11,6 +11,6 @@
 
 .status {
   margin: -.4rem 0 .6rem;
-  color: #40523c;
+  color: var(--ww-accent);
   font-size: .85rem;
 }

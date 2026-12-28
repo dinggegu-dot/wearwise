@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, History, CalendarCheck, Undo2 } from 'lucide-react';
 import type { createServices } from '@/composition';
+import { WearDigest, RecordButton, RecordOutfit } from './rotation-ui';
 import { useMode } from '@/composition/mode-provider';
 import { beijingDate, beijingMidnight } from '@/shared/domain/beijing-date';
 import { Sheet } from '@/shared/ui/sheet';
@@ -48,7 +49,8 @@ function useWearDays(services: Services, archive = false, includeYesterday = fal
     channel.current = bus;
     const tick = window.setInterval(() => { if (date !== beijingDate()) handle(); },15000);
     window.addEventListener('focus', handle);
-    return () => { seq.current++; bus?.close(); channel.current = undefined; window.clearInterval(tick); window.removeEventListener('focus', handle); };
+    window.addEventListener('wearwise-day', handle);
+    return () => { seq.current++; bus?.close(); channel.current = undefined; window.clearInterval(tick); window.removeEventListener('focus', handle); window.removeEventListener('wearwise-day',handle); };
   },[refresh,mode,date]);
   async function save(task:()=>Promise<unknown>) {
     if (locked.current) return false;
@@ -65,6 +67,7 @@ type LogState = ReturnType<typeof useWearDays>;
 
 function DayRow({ services, day, items, state }: Props & { day: WearDay; state:LogState }) {
   const load = useCallback((id:string) => services.wardrobe.image(id), [services]);
+  const [correct,setCorrect] = useState(false);
   const [editing, setEditing] = useState(false);
   const [from, setFrom] = useState(day.choice.snapshots[0].id);
   const [to, setTo] = useState('');
@@ -81,7 +84,9 @@ function DayRow({ services, day, items, state }: Props & { day: WearDay; state:L
         {day.change && <small>原选{day.choice.snapshots.find(s => s.id === day.change!.fromId)?.name}</small>}
       </div>
     </div>
+    {correct && <RecordOutfit services={services} items={items} day={day} onClose={()=>setCorrect(false)}/>}
     <div className="ww-day-buttons">
+      <button type="button" disabled={saving} onClick={()=>setCorrect(true)}>修改实穿</button>
       <button type="button" aria-pressed={day.status === 'worn'} disabled={saving}
         onClick={() => void save(() => services.wearLog.mark(day,day.status === 'worn' ? 'planned' : 'worn'))}>按这套穿了</button>
       <button type="button" aria-expanded={editing} aria-pressed={day.status === 'changed'} disabled={saving}
@@ -110,16 +115,26 @@ function DayRow({ services, day, items, state }: Props & { day: WearDay; state:L
 }
 
 export function WearJournal(props:Props) {
+  const { mode } = useMode();
+  const [showSamples,setShowSamples] = useState(false);
   const state = useWearDays(props.services,true);
+  const sample = (day:WearDay)=>mode==='demo' && day.id.startsWith('sample-') && day.revision===1;
+  const samples = state.days.filter(sample);
+  const history = state.days.filter(day=>!sample(day));
   const [limit, setLimit] = useState(7);
   return <section className="ww-journal" id="wear-journal" aria-label="穿着记录">
-    <div className="ww-section-label"><CalendarCheck size={19}/><h2>穿着记录</h2></div>
+    <div className="ww-section-label"><CalendarCheck size={19}/><h2>穿着记录</h2><RecordButton services={props.services} items={props.items}/></div>
+    <WearDigest full services={props.services}/>
     <p>按北京时间记录。选定和实际穿过分开保存，不会自动改变长期偏好。</p>
     {state.error && <p role="alert">{state.error}</p>}
     {!state.ready && !state.error && <p role="status">正在读取…</p>}
     {state.ready && !state.days.length && <p>在首页或穿搭推荐点「就穿这套」，当天的选择会留在这里。</p>}
-    {state.days.slice(0,limit).map(day => <DayRow key={day.id+day.revision} day={day} {...props} state={state}/>)}
-    {state.days.length > limit && <button className="ww-secondary" onClick={() => setLimit(limit + 14)}>查看更早记录</button>}
+    {history.slice(0,limit).map(day => <DayRow key={day.id+day.revision} day={day} {...props} state={state}/>)}
+    {!!samples.length && <div className="sample-history">
+      <button type="button" className="ww-link" aria-expanded={showSamples} onClick={()=>setShowSamples(!showSamples)}>{showSamples?'收起':'展开'} {samples.length} 天示例记录</button>
+      {showSamples && samples.map(day=><DayRow key={day.id} day={day} {...props} state={state}/>)}
+    </div>}
+    {history.length > limit && <button className="ww-secondary" onClick={() => setLimit(limit + 14)}>查看更早记录</button>}
   </section>;
 }
 

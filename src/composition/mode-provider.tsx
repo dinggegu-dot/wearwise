@@ -126,7 +126,6 @@ export function ModeProvider({children}:{children:React.ReactNode}) {
           aria-label={byokActive ? 'AI 引擎：OpenRouter 云端' : 'AI 引擎：免 Key 本地引擎'}>
           <Settings2 size={15}/>{byokActive ? '云端' : '本地'}<span>推荐</span>
         </button> : nodeEngine !== 'unknown' && <span className="ww-engine">{nodeEngine === 'local' ? '本机推荐' : '云端推荐'}</span>}
-        {IS_STATIC_PAGES && <a href="/wearwise/demo/wearwise.mp4" target="_blank" rel="noopener noreferrer">看演示</a>}
         {error && <span role="alert">{error}</span>}
       </div></div>
 

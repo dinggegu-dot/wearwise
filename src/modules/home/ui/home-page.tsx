@@ -1,6 +1,8 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import { JournalCover } from '@/modules/demo/journal';
+import { WearDigest, RotationControl } from '@/modules/wear-log/rotation-ui';
 import { ArrowRight, Shirt, CalendarDays, RefreshCw, PencilLine, Check } from 'lucide-react';
 import { createServices } from '@/composition';
 import { useMode } from '@/composition/mode-provider';
@@ -121,6 +123,7 @@ export function HomePage() {
     <small>只用于首页。{engine === 'byok' || engine === 'cloud' ? '生成会使用云端推荐。' : '可随时调整。'}</small>
   </form>;
   return <div className="ww-home">
+    {mode==='demo' && <JournalCover/>}
     <section aria-label="今日穿搭" aria-busy={!!busy} className="ww-today">
       <div className="ww-home-title">
         <div>
@@ -146,7 +149,7 @@ export function HomePage() {
             const ok = items.some(g => g.category === slot || (slot !== 'shoes' && g.category === 'dress'));
             return <span key={slot} data-ready={ok}>{ok && <Check size={14}/>}{label}</span>;
           })}</div>
-          <small>也可以用一条连衣裙搭配一双鞋。</small>
+          {items.some(g=>g.category==='dress') && <small>也可以选已有的连衣裙搭配一双鞋。</small>}
           {missing && <Link href="/wardrobe" className="ww-primary">添加衣物 <ArrowRight size={16}/></Link>}
         </div>}
 
@@ -182,6 +185,7 @@ export function HomePage() {
             <OutfitGarmentList result={current} load={loadImage} title="今日穿搭单品" disabled={disabled}
               fixed={fixedForResult(current.snapshots,displayConditions(applied))} onSwapItem={target => void run({ kind:'swap-item', target })}
               swappingGarmentId={busy?.kind === 'swap-item' ? busy.target : undefined}/>
+            <RotationControl services={services} disabled={disabled} onApply={()=>void run({kind:'generate'})} compact/>
             <div className="ww-rationale">
               <p className="home-reason">{current.reason}</p>
               <p className="home-basis">生成依据：{current.basis.label}{current.basis.weather?.source === 'example' ? ' · 示例天气' : ''}</p>
@@ -196,6 +200,8 @@ export function HomePage() {
         </div>
       </div>}
     </section>
+    <WearDigest services={services}/>
+    {mode==='real' && <JournalCover compact/>}
     <section className="ww-closet-strip" aria-label="衣橱概况">
       <div>
         <span className="ww-kicker">我的衣橱</span>
