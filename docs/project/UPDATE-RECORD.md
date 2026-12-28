@@ -1,5 +1,11 @@
 # 本轮更新记录
 
+## 2026 年 12 月 28 日 · 首次加载与断线恢复
+
+[#48](https://github.com/dinggegu-dot/wearwise/pull/48) 通过[远端检查](https://github.com/dinggegu-dot/wearwise/actions/runs/52296094795)后[发布](https://github.com/dinggegu-dot/wearwise/actions/runs/52298000701)。正式 Chrome 从线上补记、重搭并确认实穿，近 30 天从 8 天增到 10 天，闲置从 3 件减到 1 件。八套男装均能打开，四件西装造型能固定后生成。60 秒影片可跳到第 47 秒，21 条画面说明可读，完整下载与提交一致。
+
+首次加载图文模型时发现 [#49](https://github.com/dinggegu-dot/wearwise/issues/49)。已收到正常响应，浏览器却在固定 85 秒截止时停止读取。单独核对线上文件摘要正确。随后从两份线上权重的开头与中部各取 512 KiB，均获得与本机文件对应区间相同的字节。基于此结果为原有模型增加分段恢复、校验、进度和取消，不增加新的下载服务。使用方式与退回手填见[识别说明](LOCAL-RECOGNITION.md)。
+
 ## 2026 年 12 月 28 日 · 实穿轮换、拍照和男装衣志
 
 [#47](https://github.com/dinggegu-dot/wearwise/issues/47) 在分支 `codex/wearwise-four-seasons` 继续日常穿搭改版。按单品和日期维护实穿索引。快速场景不重开旧图、天气或记忆。补记和修正会更新推荐依据。衣志、首屏、衣橱和一分钟演示采用同一组十二件男装。
