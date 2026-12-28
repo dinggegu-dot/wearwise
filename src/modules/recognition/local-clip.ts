@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { downloadWeights, ModelDownloadError, type ReportProgress } from '@/modules/media/model-download';
+import { sharedModel } from '@/modules/media/model-session';
 import { warmthSchema, categorySchema, type Category, type Garment } from '@/modules/wardrobe';
 import { recognitionCandidateSchema, type RecognitionCandidate } from './index';
 
@@ -19,24 +21,26 @@ const labelsSchema = z.array(z.object({
 }).strict()).min(5).max(100);
 type Label = z.infer<typeof labelsSchema>[number];
 
-async function prepareRuntime() {
+async function prepareRuntime(signal: AbortSignal, report: ReportProgress) {
   const ort = await import('onnxruntime-web/wasm');
   ort.env.wasm.numThreads = 1;
-  const [metadata, response, palette] = await Promise.all(['labels-v1.json','vision-q8.onnx','colors-v1.json'].map(name=>
-    fetch(modelRoot+name,{cache:'force-cache',credentials:'omit',signal:AbortSignal.timeout(85000)})));
-  if (!response.ok || !metadata.ok || !palette.ok) throw new Error('本机识别模型暂不可用。请重试或手动填写。');
-  const labels = labelsSchema.parse(await metadata.json());
-  const colors = colorsSchema.parse(await palette.json());
-  const model = await response.arrayBuffer();
-  if (model.byteLength !== 89117001) throw new Error('识别模型下载不完整。请检查网络后重试。');
-  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256',model));
-  if (Array.from(hash, v=>v.toString(16).padStart(2,'0')).join('') !== expected) throw new Error('识别模型校验失败。');
+  const requests = AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
+  const [metadata, palette] = await Promise.all(['labels-v1.json', 'colors-v1.json'].map(async name => {
+    const response = await fetch(modelRoot + name, {
+      cache:'force-cache', credentials:'omit', mode:'same-origin', redirect:'error', signal:requests
+    });
+    if (!response.ok) throw new Error('本机识别词表暂不可用。');
+    return response.json() as Promise<unknown>;
+  }));
+  const labels = labelsSchema.parse(metadata);
+  const colors = colorsSchema.parse(palette);
+  const model = await downloadWeights({ url:modelRoot+'vision-q8.onnx', size:89117001, sha256:expected }, signal, report);
+  signal.throwIfAborted();
   const session = await ort.InferenceSession.create(model,{executionProviders:['wasm']});
   return {ort,session,labels,colors};
 }
-let runtime:ReturnType<typeof prepareRuntime>|undefined;
-let releaseTimer:ReturnType<typeof setTimeout>|undefined;
-let users = 0;
+const runtime = sharedModel(prepareRuntime, value => value.session.release());
+
 
 // CLIP 预处理与模型公布的 RGB 均值和标准差一致。白底等比缩放，保留裤脚、领口等边缘线索。
 export function clipTensor(rgba:Uint8ClampedArray) {
@@ -127,10 +131,11 @@ export function inferColor(rgba:Uint8ClampedArray, hint?:ColorHint) {
   }
   return first[0];
 }
+class UnrecognizedGarment extends Error {}
 export function localCandidate(ranked:ReturnType<typeof rankLabels>,color:string):AssistedCandidate {
   const best = ranked[0];
   if (!best || !Number.isFinite(best.score) || best.category==='reject' || best.score<.18)
-    throw new Error('无法可靠地辨认单件衣物，请换一张主体清晰的照片，或手动填写。');
+    throw new UnrecognizedGarment('无法可靠地辨认单件衣物，请换一张主体清晰的照片，或手动填写。');
   const suggestions:LocalSuggestion[]=[];
   for (const p of ranked) {
     if (p.category==='reject' || best.score - p.score>.04 || suggestions.length===3 || suggestions.some(s=>s.name===p.name)) continue;
@@ -149,7 +154,7 @@ export function localCandidate(ranked:ReturnType<typeof rankLabels>,color:string
   return { ...fields, candidateId:crypto.randomUUID(), suggestions };
 }
 
-export async function recognizeOnDevice(blob:Blob, signal:AbortSignal):Promise<AssistedCandidate> {
+export async function recognizeOnDevice(blob:Blob, signal:AbortSignal, onProgress?: ReportProgress):Promise<AssistedCandidate> {
   signal.throwIfAborted();
   const bitmap = await createImageBitmap(blob);
   let rgba:Uint8ClampedArray;
@@ -165,12 +170,7 @@ export async function recognizeOnDevice(blob:Blob, signal:AbortSignal):Promise<A
     rgba=ctx.getImageData(0,0,edge,edge).data;
   } finally { bitmap.close(); }
   signal.throwIfAborted();
-  users++;
-  clearTimeout(releaseTimer);
-  try {
-    runtime ??= prepareRuntime().catch(()=>{runtime=undefined;throw new Error('本机模型未加载成功，请检查网络或设备内存。仍可手动填写。');});
-    const {ort,session,labels,colors}=await runtime;
-    signal.throwIfAborted();
+  return runtime.run(signal, onProgress, async ({ort,session,labels,colors}) => {
     const input = new ort.Tensor('float32',clipTensor(rgba),[1,3,edge,edge]);
     const output = await session.run({pixel_values:input}).finally(()=>input.dispose());
     try {
@@ -179,11 +179,10 @@ export async function recognizeOnDevice(blob:Blob, signal:AbortSignal):Promise<A
       const ranked=rankLabels(embedding,labels);
       return localCandidate(ranked,inferColor(rgba,colorHint(embedding,ranked[0],colors)));
     } finally { for (const tensor of Object.values(output)) tensor.dispose(); }
-  } finally {
-    // 批量操作短时复用，空闲后释放会话，不让整个浏览过程常驻持有视觉模型。
-    if (--users===0) releaseTimer=setTimeout(()=>{
-      const current=runtime; runtime=undefined;
-      if (current) void current.then(({session})=>session.release()).catch(()=>undefined);
-    },60000);
-  }
+  }).catch(error => {
+    signal.throwIfAborted();
+    if (error instanceof ModelDownloadError) throw new Error(error.message + '白底已保留，可先手动填写。');
+    if (error instanceof UnrecognizedGarment) throw error;
+    throw new Error('本机识别失败，请检查网络或设备内存。仍可手动填写。');
+  });
 }

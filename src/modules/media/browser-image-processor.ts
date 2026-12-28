@@ -1,5 +1,7 @@
 // 改编自 Closet Kit 的浏览器 Canvas 图片处理；许可与来源见 THIRD_PARTY_NOTICES.md。
 
+import { ModelDownloadError, type ReportProgress } from './model-download';
+
 // Coordinates are percentages of the orientation-corrected image.
 export type ImageCrop = { left: number; top: number; right: number; bottom: number };
 
@@ -80,7 +82,7 @@ async function jpegBlob(canvas: HTMLCanvasElement, signal?: AbortSignal): Promis
   throw new Error('图片处理后仍然过大，请选择其他图片。');
 }
 
-export async function prepareImage(file: File, signal?: AbortSignal, onValidatedImage?: (image: PreparedImage) => void, onlineRemover?: (image: Blob, signal?: AbortSignal) => Promise<Blob>, crop?: ImageCrop): Promise<PreparedImage> {
+export async function prepareImage(file: File, signal?: AbortSignal, onValidatedImage?: (image: PreparedImage) => void, onlineRemover?: (image: Blob, signal?: AbortSignal) => Promise<Blob>, crop?: ImageCrop, report?: ReportProgress): Promise<PreparedImage> {
   stopped(signal);
   if (!file.size || file.size > 10 * 1024 * 1024) throw new Error('图片大小须在 10 MB 以内。');
   const metadata = inspectImage(new Uint8Array(await file.arrayBuffer())); stopped(signal);
@@ -133,12 +135,13 @@ export async function prepareImage(file: File, signal?: AbortSignal, onValidated
     let backgroundRemoval: PreparedImage['backgroundRemoval'] = 'fallback';
     try {
       const { removeBiRefNetBackground } = await import('./birefnet-background-remover');
-      const cutout = await removeBiRefNetBackground(canvas, width, height, signal);
+      const cutout = await removeBiRefNetBackground(canvas, width, height, signal, report);
       stopped(signal);
       ctx.clearRect(0, 0, width, height); ctx.drawImage(cutout.canvas, 0, 0);
       backgroundRemoval = 'removed';
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') throw error;
+      if (error instanceof ModelDownloadError) throw new Error('白底处理失败。' + error.message + '移除图片后仍可手动保存。');
       // Keep the established image preparation path usable when the local model or GPU is unavailable.
       ctx.fillStyle = '#f5f0e8'; ctx.fillRect(0, 0, width, height); ctx.drawImage(image, x, y, sourceWidth, sourceHeight, 0, 0, width, height);
     }
