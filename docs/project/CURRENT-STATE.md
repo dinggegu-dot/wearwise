@@ -1,6 +1,14 @@
 # WearWise 当前功能、结构与缺口
 
-> 2026 年 12 月 28 日，本地改版以主线 `bb34a46` 为基线。新能力见[日常穿搭改版](DAILY-DECISIONS.md)与[验收记录](DAILY-DECISIONS-VERIFICATION.md)。以下为历史交接。
+## 2026 年 12 月 28 日 · 四季男装与实穿轮换
+
+从[在线首页](https://dinggegu-dot.github.io/wearwise/)进入，首访为 12 件男装与虚构穿着记录。「四季衣志」接入八套造型。通过「我的衣橱」拍照、手填或补记实穿。在首页和推荐页选择轮换方式。真实衣橱与示例分开。正式发布与合并状态以 [#47](https://github.com/dinggegu-dot/wearwise/issues/47) 的关联 PR 和 Pages 工作流为准。
+
+- 设计范围见[四季 PRD](FOUR-SEASONS.md)和[日常搭配流程](DAILY-DECISIONS.md)。[验收记录](FOUR-SEASONS-VERIFICATION.md)列出隔离测试、已知边界和回退步骤。
+- [本机识别](LOCAL-RECOGNITION.md)说明模型、体积、取色局限和复跑路径。[原刊资料](MENSWEAR-SOURCES.md)列出男装出处和衣橱替代品。
+- 核心数据为 Dexie / IndexedDB 第五版。公开站使用浏览器内的推荐引擎。Node 版可用推荐接口和显式配置的模型服务。用户数据未迁移至集中式云数据库。尚无账户、跨端同步或服务器托管的个人备份。
+
+## 早期版本归档
 
 > 本页记录 2026-11-06 的 #21 基础版。接力开发请从 [第 1 轮交接](../handoffs/ROUND-01.md) 读取当前候选。
 

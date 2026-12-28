@@ -1,4 +1,12 @@
-# WearWise 课程 Demo · 分镜与实录记录
+# WearWise 演示与实录记录
+
+[观看新版 60 秒男装演示](https://dinggegu-dot.github.io/wearwise/demo/wearwise-60s.mp4) · [中文画面说明](../../public/demo/wearwise-60s.zh.vtt) · [验收记录](../project/FOUR-SEASONS-VERIFICATION.md)
+
+新版为静音、中文画面说明，使用正式 Chrome 中的示例衣橱与项目已有男装素材。第一段模拟取景后真实生成白底、识别并保存。第二段用另一份初始衣橱，补记德比鞋、重搭闲置夹克、确认后检查统计。最后展示四季八套和固定「庄园来信」。公开视频不含原刊品牌摄影、私人照片或外部音乐。
+
+## 历史课程 Demo
+
+以下分镜和旁白对应[原四分钟版本](https://dinggegu-dot.github.io/wearwise/demo/wearwise.mp4)，用于追溯早期版本。
 
 这支四分钟短片跟随一名学生为课堂汇报和之后的咖啡之约选衣服。下面的分镜可以边看边讲，实录记录可以用来核对成套推荐、换件和偏好记忆的表现。[播放视频](https://dinggegu-dot.github.io/wearwise/demo/wearwise.mp4) · [GitHub 视频原件](../../public/demo/wearwise.mp4) · [英文旁白全文](narration.en.md) · [英文字幕](../../public/demo/wearwise.en.srt) · [返回产品介绍](../../README.md)
 

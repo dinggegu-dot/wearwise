@@ -1,90 +1,72 @@
-# WearWise · AI 智能衣橱
+# WearWise · 从实穿记录到今天的搭配
 
-早上有课堂汇报，结束后还要步行去咖啡馆。衣柜里有衬衫、牛仔裤和几双鞋，哪几件穿在一起，既适合今天的天气，也方便走路？WearWise 从你**已经拥有的衣物**中搭出一整套，告诉你为什么这样选。你可以只换一双鞋，也可以告诉它哪些偏好值得下次记住。
+水洗牛仔夹克已经 52 天没穿，白衬衫这个月却穿了 5 次。明天想换个样子，能不能用自己熟悉的单品把夹克搭回来？WearWise 从你已有的衣物中选一整套，解释选择的原因。你可以只换一双鞋，也可以从杂志造型出发，逐件换成自己衣橱里的衣服。
 
-[**🌐 打开免 Key 在线完整体验版**](https://dinggegu-dot.github.io/wearwise/) · [**▶ 观看四分钟实机 Demo**](https://dinggegu-dot.github.io/wearwise/demo/wearwise.mp4) · [GitHub 上的 MP4 原件](public/demo/wearwise.mp4) · [演示资料](docs/demo/README.md) · [在本机运行完整 AI 版](#在本机运行完整-ai-版)
+[**打开 WearWise**](https://dinggegu-dot.github.io/wearwise/)　·　[**四季衣志**](https://dinggegu-dot.github.io/wearwise/journal/)　·　[**看 60 秒演示**](https://dinggegu-dot.github.io/wearwise/demo/wearwise-60s.mp4)　·　[验收与限制](docs/project/FOUR-SEASONS-VERIFICATION.md)
 
-[![播放 WearWise 产品演示，封面展示同一人在三种场合的穿搭](public/demo/cover.jpg)](https://dinggegu-dot.github.io/wearwise/demo/wearwise.mp4)
+[![观看 WearWise 一分钟男装演示](public/demo/four-seasons.jpg)](https://dinggegu-dot.github.io/wearwise/demo/wearwise-60s.mp4)
 
-**先试一套。** 在示例衣橱找到白色棉质衬衫，点「用这件搭」，写下「上班，步行，不穿小白鞋」。点「生成穿搭」后，白衬衫留在清单里，小白鞋不参与筛选。点「就穿这套」留下当天的选择。换一轮后仍能在「穿着记录」里看到它。
+## 用一分钟试一次轮换
 
-上方公开站点、视频和下方实录说明对应已发布版本。这一轮的改动和验证范围见[日常穿搭设计](docs/project/DAILY-DECISIONS.md)与[实测记录](docs/project/DAILY-DECISIONS-VERIFICATION.md)。
+公开站首次进入示例模式，已有 12 件男装和 11 个虚构的实穿日。今天和昨天留空。以下数字对应刚建立的示例衣橱。旧示例库保留个人试改，如需完整初始数据，可用全新浏览器资料打开。重置示例会清除该模式下的改动。
 
-## 跟着视频逛一遍
+1. 在[我的衣橱](https://dinggegu-dot.github.io/wearwise/wardrobe/)选择「可搭的闲置衣物」，初始有牛仔夹克、德比鞋和风衣。点「补记穿搭」，选昨天，保存白衬衫、浅灰休闲裤和棕色德比鞋。列表剩两件。
+2. 回到[首页](https://dinggegu-dot.github.io/wearwise/)，选择「唤醒闲置」并按此重搭。演示中，52 天没穿的水洗牛仔夹克搭配燕麦针织衫、浅蓝牛仔裤和常穿的小白鞋。理由会显示这件夹克上次穿的时间。
+3. 点「就穿这套」只留下计划。点「按这套穿了」后，近 30 天的实穿记录从 9 天变为 10 天，闲置列表剩风衣。若出门前换了鞋，在[穿着记录](https://dinggegu-dot.github.io/wearwise/preferences/#wear-journal)修改或撤销即可。
 
-| 跳到 | 画面里可以看到什么 |
+影片含中文说明，全程静音。可跳到 [拍照入库](https://dinggegu-dot.github.io/wearwise/demo/wearwise-60s.mp4#t=6.8)、[补记昨天](https://dinggegu-dot.github.io/wearwise/demo/wearwise-60s.mp4#t=16)、[重搭与确认](https://dinggegu-dot.github.io/wearwise/demo/wearwise-60s.mp4#t=26.5) 或 [四季试搭](https://dinggegu-dot.github.io/wearwise/demo/wearwise-60s.mp4#t=38.2)。第一段用示例照片模拟相机取景，白底、识别和保存由实际程序完成。第二段从初始示例衣橱开始。
+
+## 一套穿搭为什么排在前面
+
+WearWise 先确定可用单品，再检查固定、排除、天气与场景。衣物送洗时可暂停推荐，鞋履可以注明「好走」或「磨脚」。筛选后，系统结合最近 7 天和 30 天穿着次数、上次穿着时间，以及经常一起穿的组合排序。
+
+| 轮换方式 | 什么时候用 |
 | --- | --- |
-| [00:00](https://dinggegu-dot.github.io/wearwise/demo/wearwise.mp4#t=0) | 出门前的选择：课堂汇报之后，还要去和朋友喝咖啡。 |
-| [00:20](https://dinggegu-dot.github.io/wearwise/demo/wearwise.mp4#t=20) | 首页把深圳当天的天气、衣橱概况和今日穿搭放在一起。 |
-| [00:35](https://dinggegu-dot.github.io/wearwise/demo/wearwise.mp4#t=35) | 上传床上的毛衣照片，核对原图、白底图与识别标签，改名后存入衣橱。 |
-| [01:15](https://dinggegu-dot.github.io/wearwise/demo/wearwise.mp4#t=75) | 开启天气和长期记忆，选简约风、学习场景，生成完整平铺搭配并查看依据。 |
-| [02:25](https://dinggegu-dot.github.io/wearwise/demo/wearwise.mp4#t=145) | 白球鞋换成黑色乐福鞋，再换整套、填写反馈并按反馈调整。 |
-| [03:00](https://dinggegu-dot.github.io/wearwise/demo/wearwise.mp4#t=180) | 上传完整穿搭参考图，查看 AI 对配色与叠穿的分析，编辑后保存。 |
-| [03:30](https://dinggegu-dot.github.io/wearwise/demo/wearwise.mp4#t=210) | 回到“我的偏好”，查看手填偏好、从灵感中归纳的内容和带搭配快照的永久反馈。 |
-| [03:50](https://dinggegu-dot.github.io/wearwise/demo/wearwise.mp4#t=230) | 看这一天最终选中的三件衣物。 |
+| 均衡轮换 | 保留常穿倾向，少重复刚穿过的单品 |
+| 常穿优先 | 今天赶时间，优先考虑熟悉的组合 |
+| 唤醒闲置 | 找一件至少 30 天没有实穿记录、又适合当前条件的衣物 |
+| 不参考记录 | 保留日记，新推荐不使用实穿数据 |
 
-## 从一件衣服到一整套穿搭
+按北京时间一天最多一套。只统计确认穿过的衣物，包括换掉某件后实际穿的版本。刚入库还没有记录的单品要等满 30 天才会进入闲置列表。浏览、喜欢、生成和计划都不会增加次数。
 
-### 首页 · 今天可以怎么穿
+## 四季衣志 · 十二件男装，八套搭配
 
-首页显示所选城市的天气和当天搭配，支持原地调整要求与回看本轮。示例模式会标出示例天气。首页与推荐页各自保留条件和结果，城市与当天已选穿搭可以跨页查看。
+[翻阅专题](https://dinggegu-dot.github.io/wearwise/journal/)，可从每套的来源链接打开 Ralph Lauren 官方原刊对应页。选材来自 Double RL 春夏、秋季造型册和 Polo 户外特刊。中文篇名、季节归类和替代搭配由 WearWise 独立选编。公开界面使用项目已有的男装图。[原刊与替换清单](docs/project/MENSWEAR-SOURCES.md)逐套列出差异。
 
-### 我的衣橱 · 把实物变成可搭配的单品
+| 季节 | 第一套 | 第二套 |
+| --- | --- | --- |
+| [春](https://dinggegu-dot.github.io/wearwise/journal/#spring) | 葡萄园晨光 · 深浅牛仔与白鞋 | 西部公路 · 风衣与德比鞋 |
+| [夏](https://dinggegu-dot.github.io/wearwise/journal/#summer) | 冲浪板旁 · 米白 T 恤与浅灰裤 | 午后车站 · 水洗牛仔裤与乐福鞋 |
+| [秋](https://dinggegu-dot.github.io/wearwise/journal/#autumn) | 庄园来信 · 白衬衫与藏青西装 | 港口靛蓝 · 牛仔夹克与棕色皮鞋 |
+| [冬](https://dinggegu-dot.github.io/wearwise/journal/#winter) | 城中的冬日 · 针织衫与卡其风衣 | 雪线之下 · 暖冬或室内叠穿 |
 
-可以直接填写名称、类别和颜色并快速保存。照片支持单张或批量添加。本机模型负责生成白底图，云端识别和云端白底处理可分别配置。处理方式会在上传处显示，保存前请对照照片检查。鞋履详情可以单独标记「好走」或「磨脚」。
+点「用我的衣橱搭配」逐件核对。可以固定整套，也可以只固定一件，去推荐页补齐其余单品。没有合适的替代品时会提示缺件。试搭不会记成实穿。
 
-衣橱按上衣、下装、外套、连衣裙和鞋履分类。已经入库的单品可以编辑或删除。比如外套送洗时，可以设置暂停推荐和恢复日期，让它继续留在衣橱里，同时从这几天的新推荐候选中移出。
+## 把衣橱变成自己的
 
-![真实上传界面中，床上的毛衣原照、白底结果及可编辑的识别属性并排显示](public/demo/wardrobe-upload.jpg)
+**拍照和识别**　切到真实衣橱，拍摄一件衣物或从相册选择。默认在浏览器用 BiRefNet 生成白底图，CLIP 匹配款式和类别，颜色与厚薄可修改。首次完整使用需要下载约 188 MB 模型权重。支持手动录入和每批最多 12 张照片。核对后保存，单品只保留白底图和确认后的资料。[实际模型测试与局限](docs/project/LOCAL-RECOGNITION.md)
 
-### 穿搭推荐 · 看见整套，也知道为什么
+**穿搭推荐**　首页与推荐页独立保留自己的条件和结果。可以写「上班，步行，不穿小白鞋」，再固定一件衬衫。点「换掉这件」会保留其余单品。「换一套」在本轮寻找新的组合。喜欢或不喜欢可设为仅本轮适用，也可保留为对整套的长期反馈。场景快捷按钮会保留关闭的记忆、天气和参考图，涉及云端时先确认再生成。
 
-每轮可以独立设置四项条件，点击“生成穿搭”后一起生效。
-
-| 条件 | WearWise 如何使用 |
-| --- | --- |
-| 长期记忆与偏好 | 读取你明确写下的要求、保存灵感后归纳出的喜好，以及选择永久保留的反馈。 |
-| 天气 | 使用所选城市当天的天气。首页与推荐页支持深圳、广州、上海、北京、成都和杭州。 |
-| 本次喜好 | 可以手选风格、补充文字，也可以上传参考图随本轮推荐一起使用。视频中选了“简约风”。 |
-| 本次场景 | 可选学习、上班、约会、朋友聚会、运动健身或户外，也能补充“课堂汇报，结束后步行去咖啡馆”这样的具体安排。 |
-
-这次实录中，WearWise 从衣橱里选出**白色棉质衬衫、浅灰色直筒休闲裤和低帮小白鞋**。平铺图下方列出同一套衣物的照片、名称、搭配理由和实际生成依据。若可用衣物不足，页面会提示需要补充或恢复的类别。
-
-![推荐结果由衣橱中的白衬衫、浅灰裤和白球鞋组成，左侧显示深圳天气和已启用的条件](public/demo/outfit.jpg)
-
-**调整与反馈。** 点某一件的“换掉这件”，会保留其余单品。实录中，白球鞋换成了黑色乐福鞋，衬衫和裤子都留在原位。点“换一套”则重新寻找组合，这次得到米白 T 恤、浅蓝牛仔裤和小白鞋。你可以为当前搭配选“喜欢”或“不喜欢”，并写下具体原因。
-
-- **仅本轮适用**适合“今天想穿方便走路的鞋”。一次反馈会沿用到本轮后续调整，下一次点击“生成穿搭”并成功后结束。
-- **永久适用**适合“我平时就喜欢舒适、便于步行的搭配”。保存后可立即根据反馈换一套，也可保留眼前的结果。下次开启长期记忆时，这条反馈仍可参与推荐。
-
-### 穿搭灵感 · 留下参考图里真正喜欢的部分
-
-免 Key 时只提取图片整体色调，背景也会影响结果。支持手动补充特点，只有确认保存的明确喜好才会归纳成长期偏好。有云端能力时，可以让模型分析图片。点「按这张搭」选择参考标签，只把标签带到推荐草稿，原图仍留在灵感库。
-
-![穿搭灵感页面展示咖啡馆全身参考图，以及 AI 返回的配色、层次与场景分析](public/demo/inspiration.jpg)
-
-### 我的偏好 · 管理下次还想用的记忆
-
-这里可以看到一条喜好的来历。**明确偏好**来自主动填写，例如“喜欢直筒裤”；**灵感归纳**来自已确认的灵感分析；**永久反馈**保留对某一整套的评价、原因和当时的搭配快照。三类记录都可以查看、修改或删除。推荐页的长期记忆开关决定新一轮是否读取这些记录。
+**穿搭灵感与偏好**　本机从参考图提取整体色调，背景会影响结果。可手动补充风格与特点。「按这张搭」只带入确认的标签。明确偏好、灵感归纳和永久反馈可分别管理。关闭推荐页的长期记忆后，新一轮不读取这些记录或实穿统计。
 
 ## 本机运行
 
-需要 Node.js 22.12 或更高版本和 npm。在当前版本的项目目录执行以下命令。已经准备好依赖的工作树可以直接启动。
+Node.js 22.12 及以上。仓库已包含文本向量，白底和识别权重按需下载并验证。
 
 ```bash
 npm ci --legacy-peer-deps
+bash scripts/install-birefnet-model.sh
+bash scripts/fetch-clip.sh
 npm run dev
 ```
 
-打开[本机 WearWise](http://127.0.0.1:3000)。默认进入真实衣橱，点「切换示例模式」可以先试 12 件示例衣物。不填密钥也可以用本机推荐、手动录入和灵感取色。本机照片白底处理需要单独准备[项目指定的 BiRefNet 权重](scripts/install-birefnet-model.sh)。模型缺失时仍可手动录入。
+[本机 Node 入口](http://127.0.0.1:3000)默认进入真实衣橱。手动录入和本地推荐可以跳过两个模型脚本。用 `npm run build:pages` 和 `npm run serve:pages` 在[本机预览静态站](http://127.0.0.1:3100/wearwise/)。生产、静态与开发三套 Chrome 检查见[回归步骤](docs/project/FOUR-SEASONS-VERIFICATION.md)。
 
-如需云端能力，可参考 [.env.example](.env.example) 配置本机 `.env.local`。同时设置 `OPENROUTER_API_KEY` 和 `AI_MODEL` 可启用模型推荐、识别和灵感分析。白底处理单独使用 `OPENROUTER_BACKGROUND_MODEL` 与密钥。云端请求可能产生费用，密钥不要提交到仓库。
+## 数据与联网范围
 
-## 数据、服务与项目资料
-
-- 衣物、资料、照片、搭配结果和穿着记录保存在当前浏览器的 IndexedDB。更换设备、域名或清除站点数据前，到「我的偏好 → 本机数据与备份」下载 `.wearwise` 文件。文件未加密，单份上限 256 MB。恢复先预览，只允许写入空的真实衣橱。不包含推荐轮次、草稿、临时参考图和密钥。
-- 真实天气取自 Open-Meteo。Node 免 Key 推荐在本机服务计算，静态网站免 Key 推荐在浏览器计算。两者都只从临时参考图取色。Node 云端推荐可以发送启用的参考原图。静态网站用户自带密钥时，推荐只发送参考图色调，灵感云端分析会发送原图。
-- **技术与验证。** 五个页面使用 Next.js、React 和 TypeScript，Dexie 管理本地数据。项目使用 Vitest 和 Playwright 验证数据规则及 Chrome 操作流程。[第 12 轮验收](https://github.com/dinggegu-dot/wearwise/blob/acf8459d965ae5843a379d942590a84ed523505c/docs/handoffs/ROUND-12.md) · [第 11 轮集成交接](https://github.com/dinggegu-dot/wearwise/blob/acf8459d965ae5843a379d942590a84ed523505c/docs/handoffs/ROUND-11.md)
-- **演示配套资料。** [成片分镜、演示衣橱与实录验证](docs/demo/README.md) · [按时间阅读英文旁白](docs/demo/narration.en.md) · [完整产品验收版](https://github.com/dinggegu-dot/wearwise/tree/acf8459d965ae5843a379d942590a84ed523505c)
-- **设计与团队。** [网页功能概述](docs/project/WEB-FUNCTION-OVERVIEW.md) · [推荐依据与记忆规则](docs/project/RECOMMENDATION-MEMORY-RULES.md) · [十二轮协作计划](https://github.com/dinggegu-dot/wearwise/issues/10) · [团队工作台](team/README.md) · [提交与合并指南](team/提交与合并指南.md)
-- **许可。** 项目尚未指定开源许可证；复用或分发请联系项目所有者。[第三方软件声明](THIRD_PARTY_NOTICES.md)
+- 衣物、照片、偏好和穿着记录保存在当前浏览器 IndexedDB 中。示例和真实衣橱分库，端口和域名不同也不共享。换设备或清理前，先到「我的偏好 → 本机数据与备份」导出 `.wearwise` 文件。备份未加密，单份上限 256 MB。先预览，只能恢复到空的真实衣橱，密钥、临时参考图、推荐轮次和草稿不随备份迁移。
+- GitHub Pages 默认在浏览器计算，Node 版由自己的服务处理推荐。选择实时天气会访问 Open-Meteo。首页与推荐页共享所选城市。示例天气有明确标记。
+- 可选云端模型可能计费。Node 服务参考 [.env.example](.env.example)，用 `OPENROUTER_API_KEY` 和 `AI_MODEL` 配置推荐、识别及灵感分析，白底处理另行配置。Node 云端推荐可发送启用的参考原图。静态版自行配置密钥后，推荐只提取参考图色调，灵感云端分析会发送参考图，单品云端识别需确认白底图。实穿对第三方只提供排序提示，不发送日期、频次和穿着日历。
+- 使用 Next.js、React、TypeScript、Dexie 与 ONNX Runtime Web。[本轮 PRD](docs/project/FOUR-SEASONS.md) · [推荐与记忆规则](docs/project/RECOMMENDATION-MEMORY-RULES.md) · [现状与交接](docs/project/CURRENT-STATE.md) · [第三方声明](THIRD_PARTY_NOTICES.md) · [历史课程演示](docs/demo/README.md)
+- 仓库尚未指定开源许可证。复用或分发请联系项目所有者。

@@ -1,5 +1,13 @@
 # 本轮更新记录
 
+## 2026 年 12 月 28 日 · 实穿轮换、拍照和男装衣志
+
+[#47](https://github.com/dinggegu-dot/wearwise/issues/47) 在分支 `codex/wearwise-four-seasons` 继续日常穿搭改版。按单品和日期维护实穿索引。快速场景不重开旧图、天气或记忆。补记和修正会更新推荐依据。衣志、首屏、衣橱和一分钟演示采用同一组十二件男装。
+
+选用项目已有 IndexedDB 和 ONNX Runtime。首次入库按需加载图像模型，用户可以看清楚识别建议再保存。独立复核后修复了异常旧记录阻断迁移、跨页迟到结果、图片和自动名称不一致等问题。暖灯下白衬衫一度误判棕色，现在结合颜色词向量和亮部判断，保留对低饱和、阴影和相近款式的限制说明。
+
+[本次验收](FOUR-SEASONS-VERIFICATION.md) · [模型评测](LOCAL-RECOGNITION.md) · [八套原刊索引](MENSWEAR-SOURCES.md) · [当前状态](CURRENT-STATE.md)
+
 ## 2026 年 12 月 28 日 · 从一件衣物到当天选定
 
 本地分支 `codex/wardrobe-decisions` 基于主线 `bb34a46`。重点是明确要求优先、整套换搭去重、推荐结果和实际穿着分开、可靠的本机迁移。复用现有 Node、静态 Pages 和两套按模式隔离的浏览器数据库。详见[产品范围与取舍](DAILY-DECISIONS.md)、[验证及边界](DAILY-DECISIONS-VERIFICATION.md)。未推送，未改变公开站点。
