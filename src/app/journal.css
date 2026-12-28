@@ -70,7 +70,24 @@
 .journal-reading h2 { font:500 24px var(--ww-serif); }
 .journal-reading a { display:grid; gap:3px; padding-left:30px; border-left:1px solid var(--ww-line); }
 .journal-reading a:hover,.fitting a:not(.ww-primary) { text-decoration:underline; }
-.fitting { display:grid; gap:18px; }
+.fitting { display:grid; grid-template-columns:minmax(0,1fr); gap:16px; }
+.fit-history { background:var(--ww-soft); padding-inline:14px; color:var(--ww-ink); }
+.fit-history-toggle,.fit-history-source { display:flex; align-items:center; flex-wrap:wrap; gap:6px; width:100%; min-height:45px; font-size:14px; }
+.fit-history-toggle { scroll-margin-block:78px 20px; }
+.fit-history-toggle span { margin-left:auto; display:inline-flex; align-items:center; gap:4px; color:var(--ww-muted); font-size:12px; }
+.fit-history-toggle[aria-expanded=true] span svg { transform:rotate(180deg); }
+.fit-history-choices p { padding-bottom:10px; color:var(--ww-muted); font-size:12px; line-height:1.7; }
+.fit-history-choices button { display:grid; grid-template-columns:92px minmax(0,1fr) 18px; width:100%; gap:10px; border-top:1px solid var(--ww-line); padding:11px 0; align-items:center; text-align:left; scroll-margin-block:78px 20px; }
+.fit-history-choices time { font-size:14px; font-variant-numeric:tabular-nums; }
+.fit-history-choices span { text-wrap:balance; font-size:13px; color:var(--ww-muted); line-height:1.7; overflow-wrap:anywhere; }
+.fit-history-choices button:is(:hover,[aria-pressed=true]) :is(time,span,svg) { color:var(--ww-clay); }
+.fit-history-source { border-top:1px solid var(--ww-line); font-size:13px; justify-content:space-between; }
+.fit-history-source .ww-link { font-size:13px; min-height:38px; text-decoration:underline; text-underline-offset:3px; }
+@media (max-width:520px) {
+  .fit-history-choices button { grid-template-columns:minmax(0,1fr) 18px; gap:3px 8px; }
+  .fit-history-choices svg { grid-column:2; grid-row:1/3; }
+  .fit-history-source { padding-block:5px; gap:0 5px; }
+}
 .fit-slot { display:grid; align-items:center; grid-template-columns:68px minmax(0,1fr) auto; gap:12px; padding:12px 0; border-top:1px solid var(--ww-line); }
 .fit-slot:last-child { border-bottom:1px solid var(--ww-line); }
 .fit-slot .outfit-item,.fit-slot .outfit-img-frame,.fit-slot img { width:68px; height:72px; margin:0; padding:0; object-fit:contain; mix-blend-mode:multiply; }

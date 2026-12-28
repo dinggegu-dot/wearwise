@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, ArrowUpRight, Check, ChevronRight } from 'lucide-react';
 import { createServices } from '@/composition';
 import { useMode } from '@/composition/mode-provider';
@@ -12,7 +12,8 @@ import { isCandidate, type Garment } from '@/modules/wardrobe';
 import { categoryNames, completeOutfit, hasSelection } from '@/modules/recommendation/choices';
 import { OutfitImage } from '@/modules/recommendation/ui/outfit-image';
 import { notifyDay, useWearOverview, type Services } from '@/modules/wear-log/rotation-ui';
-import { displayedItems, wearLabels } from '@/modules/wear-log';
+import { displayedItems, outfitsFromHistory, wearLabels, type WearDay } from '@/modules/wear-log';
+import { HistoryPicker, type HistoryPick } from './history-picker';
 import { wearLabel, isIdle, type WearStat } from '@/modules/wear-log/analysis';
 import { demoAssetUrl } from './index';
 import { seasons, looks, magazine, matchPiece, piecesFor, seasonTitles, type Look, type Season } from './seasons';
@@ -37,8 +38,8 @@ export function JournalCover({compact=false}:{compact?:boolean}) {
   </Link>;
 }
 
-function TryLook({services,look,items,stats,close}:{
-  services:Services; look:Look; items:Garment[]; stats:Map<string,WearStat>; close:()=>void;
+function TryLook({services,look,items,stats,recent,today,close}:{
+  services:Services; look:Look; items:Garment[]; stats:Map<string,WearStat>; recent:WearDay[]; today:string; close:()=>void;
 }) {
   const {mode,setLocked} = useMode();
   const router = useRouter();
@@ -53,8 +54,14 @@ function TryLook({services,look,items,stats,close}:{
   const complete = garments.length===specs.length && completeOutfit(garments);
   const [anchor,setAnchor] = useState('');
   const single = garments.find(g=>g.id===anchor);
+  const [pick,setPick] = useState<HistoryPick>();
+  const selectArea = useRef<HTMLDivElement>(null);
+  const slots = specs.map(spec=>spec.category);
+  const outfits = outfitsFromHistory(recent,today,items,slots);
+  const stale = !!pick && !outfits.some(day=>day.key===pick.key);
+  const missingAnchor = !!anchor && !single;
   const save = async (action:'worn'|'recommend') => {
-    if (busy || (!complete && !(action==='recommend' && single))) return;
+    if (busy || stale || missingAnchor || (!complete && !(action==='recommend' && single))) return;
     setBusy(true); setLocked(true); setError('');
     try {
       if (action==='worn') {
@@ -62,7 +69,8 @@ function TryLook({services,look,items,stats,close}:{
         const previous = await services.wearLog.get(date);
         if (previous && !window.confirm('今天已有'+wearLabels[previous.status]+'「'+
           displayedItems(previous).map(g=>g.name).join('、')+'」。用本次搭配替换吗？')) return;
-        await services.wearLog.record(date,garments,previous);
+        await services.wearLog.commitFitting(garments,pick,()=>
+          services.wearLog.record(date,garments,previous));
         notifyDay(mode); setRecorded(true);
         return;
       }
@@ -71,17 +79,13 @@ function TryLook({services,look,items,stats,close}:{
       const draft = await services.session.getSettingsDraft();
       if (hasSelection(draft.selection) && !window.confirm('将替换推荐页现有的固定和排除条件，保留场景与喜好。继续吗？')) return;
       const fixed = single ? [single] : garments;
-      const current = await services.wardrobe.candidates();
-      if (!fixed.every(item=>current.some(g=>g.id===item.id && g.revision===item.revision))) {
-        throw new Error('衣橱有变化，请确认后重新选择。');
-      }
-      await services.session.saveSettingsDraft({
+      await services.wearLog.commitFitting(pick?garments:fixed,pick,()=>services.session.saveSettingsDraft({
         ...draft,
         selection:{
           keep:fixed.map(g=>g.id), avoid:[],
           avoidCategories:single || fixed.some(g=>g.category==='outerwear') ? [] : ['outerwear']
         }
-      },draft);
+      },draft));
       router.push('/recommendations');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '未能保存，请重试。');
@@ -95,8 +99,21 @@ function TryLook({services,look,items,stats,close}:{
         <div className="ww-actions"><Link className="ww-primary" href="/preferences#wear-journal">查看穿着记录</Link>
           <button className="ww-link" onClick={close}>继续选搭</button></div>
       </div> : <>
-        <p>从{mode==='demo'?'示例衣橱':'我的衣橱'}找到了 {garments.length} / {specs.length} 件。可以替换单品，也可以只固定一件，让推荐补齐其他衣物。</p>
-        <div className="fit-select">
+        <p>从{mode==='demo'?'示例衣橱':'我的衣橱'}找到了 {garments.length} / {specs.length} 件。可替换单品，也可只固定一件，让推荐补齐。</p>
+        <HistoryPicker outfits={outfits} disabled={busy} pick={pick} choose={row=>{
+          setPick({key:row.key,date:row.date,prior:pick?.prior??ids,priorAnchor:pick?.priorAnchor??anchor});
+          setIds(row.garments.map(g=>g.id)); setAnchor(''); setError('');
+        }} undo={()=>{
+          if (!pick) return;
+          setIds(pick.prior); setAnchor(pick.priorAnchor); setPick(undefined); setError('');
+          if (!outfits.length) {
+            const area=selectArea.current;
+            (area?.querySelector<HTMLSelectElement>('select:enabled') ?? area)?.focus();
+          }
+        }}/>
+        {stale && <p role="alert">原记录或衣物有变化。请撤回带入，或重新选一套。</p>}
+        {missingAnchor && <p role="alert">原先固定的衣物已不可用，请重新选择。</p>}
+        <div className="fit-select" ref={selectArea} tabIndex={-1} role="group" aria-label="选择搭配单品">
           {specs.map((spec,i)=>{
             const selected = chosen[i];
             const stat = selected && stats.get(selected.id);
@@ -106,7 +123,10 @@ function TryLook({services,look,items,stats,close}:{
               <label>
                 <small>{categoryNames[spec.category]} · {spec.name}</small>
                 <select disabled={busy||!options.length} aria-label={'选择'+categoryNames[spec.category]} value={selected?.id??''}
-                  onChange={event=>{ setIds(old=>old.map((id,j)=>i===j?event.target.value:id)); setAnchor(''); setError(''); }}>
+                  onChange={event=>{
+                    const value=event.currentTarget.value;
+                    setIds(old=>old.map((id,j)=>i===j?value:id)); setAnchor(''); setPick(undefined); setError('');
+                  }}>
                   <option value="">{options.length?'请选一件替代':'暂无可用单品'}</option>
                   {options.map(g=><option key={g.id} value={g.id}>{g.name} · {g.color}</option>)}
                 </select>
@@ -121,9 +141,9 @@ function TryLook({services,look,items,stats,close}:{
         {!complete && <p>缺少的款式不会自动入库。<Link href="/wardrobe">去衣橱添加衣物</Link></p>}
         {error && <p role="alert">{error}</p>}
         <div className="ww-actions">
-          <button className="ww-primary" disabled={busy||(!complete&&!single)} onClick={()=>void save('recommend')}>
+          <button className="ww-primary" disabled={busy||stale||missingAnchor||(!complete&&!single)} onClick={()=>void save('recommend')}>
             {single?'围绕这件搭配':'固定整套去推荐'} <ArrowRight size={16}/></button>
-          <button className="ww-secondary" disabled={busy||!complete||!!single} onClick={()=>void save('worn')}>今天穿了这套</button>
+          <button className="ww-secondary" disabled={busy||stale||missingAnchor||!complete||!!single} onClick={()=>void save('worn')}>今天穿了这套</button>
         </div>
         <small>固定只会修改推荐条件。确认实穿后，才会计入穿着次数。</small>
       </>}
@@ -206,7 +226,8 @@ export function JournalPage() {
       </a>)}
     </aside>
     <p className="ww-caption">WearWise 独立选编。{study?'本机对照图取自原刊。':''}衣橱单品为替代搭配，原刊造型及商品以品牌官网为准。</p>
-    {active && data && <TryLook services={services} look={active} items={data.garments.filter(g=>isCandidate(g))}
+    {active && data && <TryLook key={mode+'-'+active.id} services={services} look={active}
+      recent={data.recent} today={data.today} items={data.garments.filter(g=>isCandidate(g))}
       stats={data.byId} close={()=>setActive(undefined)}/>}
   </div>;
 }

@@ -4,7 +4,7 @@ import { outfitResultSchema, snapshotOf } from '@/modules/session';
 import { liveQuery } from 'dexie';
 import { nextWearRevision, asProfile, modeSchema, rotationSetting, summarizeWear, type RotationMode } from '@/modules/wear-log/analysis';
 import { completeOutfit } from '@/modules/recommendation/choices';
-import { daySchema, dayPrefix, confirmedEntries, savedImages, type Change, type WearDay, type WearStatus } from '@/modules/wear-log';
+import { daySchema, dayPrefix, confirmedEntries, outfitsFromHistory, savedImages, type Change, type WearDay, type WearStatus } from '@/modules/wear-log';
 import { walkingSchema, type WalkingNote } from '@/modules/recommendation/choices';
 import { releaseImages, imageTables, type WearWiseDatabase } from './database';
 
@@ -60,6 +60,24 @@ export class WearLog {
   }
 
   watch() { return liveQuery(() => this.overview()); }
+
+  /** 确认框关闭后，在写入同一事务核验来源和当前单品。write 仅执行本库的实穿或草稿写入。 */
+  async commitFitting(selected:Garment[], source:{date:string;key:string}|undefined, write:()=>Promise<void | WearDay | undefined>) {
+    return this.db.transaction('rw',[...imageTables(this.db),this.db.wearEntries],async()=>{
+      const now=this.clock();
+      const items=await this.db.garments.bulkGet(selected.map(g=>g.id));
+      if (!selected.length || items.some((g,i)=>!g || !isCandidate(g,now) ||
+        g.revision!==selected[i].revision || g.category!==selected[i].category))
+        throw new Error('衣橱有变化，请确认后重新选择。');
+      if (source) {
+        const day=await this.get(source.date);
+        const slots=selected.map(g=>g.category);
+        const matching=day && outfitsFromHistory([day],beijingDate(now),selected,slots)[0];
+        if (matching?.key!==source.key) throw new Error('这条实穿记录已更改，请重新选一套。');
+      }
+      await write();
+    });
+  }
 
   /** 补录完整搭配。核验上次读取的日记版本及衣物修订号，避免两个标签页互相覆盖。 */
   async record(date:string, selected:Pick<Garment,'id'|'revision'>[], expected?:WearDay) {

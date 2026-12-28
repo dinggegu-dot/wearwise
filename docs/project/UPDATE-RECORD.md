@@ -1,5 +1,11 @@
 # 本轮更新记录
 
+## 2026 年 12 月 28 日 · 从实穿带入四季试搭
+
+[拍照与续传 #50](https://github.com/dinggegu-dot/wearwise/pull/50) 通过[远端检查](https://github.com/dinggegu-dot/wearwise/actions/runs/52307401365)并[发布](https://github.com/dinggegu-dot/wearwise/actions/runs/52309771480)后，本次工作以 `291278f` 为基线。正式站重新核对八套男装、实穿天数和闲置数量，影片可跳至第 47 秒。
+
+[复用实穿 #51](https://github.com/dinggegu-dot/wearwise/issues/51) 由 16 件男装测试衣橱的试搭结果触发。保留原有自动匹配的款式和色系要求，另让用户选日期复用穿过的整套。实测 8 次选日带入 30 个单品位置，无需再逐一补选原本需要手填的 22 个位置。确认后在同一事务核对当前实穿来源、单品和草稿版本。候选消失时，撤回可把焦点交还给可用选择框。[操作和测试](FOUR-SEASONS-VERIFICATION.md#从实穿记录带入)。
+
 ## 2026 年 12 月 28 日 · 首次加载与断线恢复
 
 [#48](https://github.com/dinggegu-dot/wearwise/pull/48) 通过[远端检查](https://github.com/dinggegu-dot/wearwise/actions/runs/52296094795)后[发布](https://github.com/dinggegu-dot/wearwise/actions/runs/52298000701)。正式 Chrome 从线上补记、重搭并确认实穿，近 30 天从 8 天增到 10 天，闲置从 3 件减到 1 件。八套男装均能打开，四件西装造型能固定后生成。60 秒影片可跳到第 47 秒，21 条画面说明可读，完整下载与提交一致。
