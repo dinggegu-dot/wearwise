@@ -56,6 +56,71 @@ export function seasonCases(pages:boolean) {
     await expect(play).toBeFocused();
   });
 
+  test('衣志按实穿带入、键盘撤回与换件。固定去推荐不计入今天',async({page})=>{
+    await page.setViewportSize({width:320,height:710});
+    await open(page,'journal');
+    await button(page,'用我的衣橱搭配葡萄园晨光').click();
+    const fit=page.getByRole('dialog');
+    const toggle=button(fit,'从实穿记录带入');
+    const choose=fit.locator('.fit-history-choices button');
+    const shoes=fit.getByLabel('选择鞋履');
+    await selectText(shoes,'棕色系带德比鞋');
+    await button(fit,'只固定棕色系带德比鞋').click();
+    const before=await shoes.inputValue();
+    await toggle.press('Enter');
+    await expect(choose).toHaveCount(4);
+    await expect(choose.first()).toContainText('藏青色西装外套');
+    expect(await fit.evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
+    await page.keyboard.press('Tab');
+    await expect(choose.first()).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(toggle).toBeFocused();
+    await expect(fit.getByRole('status').filter({hasText:'已带入'})).toBeVisible();
+    await expect(button(fit,'今天穿了这套')).toBeEnabled();
+    await expect(shoes.locator('option:checked')).toContainText('黑色马衔扣乐福鞋');
+    await button(fit,'撤回带入').click();
+    await expect(shoes).toHaveValue(before);
+    await expect(button(fit,'只固定棕色系带德比鞋')).toHaveAttribute('aria-pressed','true');
+    await toggle.click();
+    await choose.first().click();
+    await selectText(shoes,'低帮小白鞋');
+    await expect(button(fit,'撤回带入')).toHaveCount(0);
+    await button(fit,'固定整套去推荐').click();
+    await expect(page.getByLabel('待应用的单品条件')).toContainText('固定 藏青色西装外套');
+    await button(page,'生成穿搭').click();
+    await expect(page.locator('.ww-result .ww-fixed')).toHaveCount(4);
+    const members=page.locator('.ww-result .outfit-garment-info strong');
+    await expect(members).toHaveCount(4);
+    expect((await members.allTextContents()).sort()).toEqual(['白色棉质衬衫','深灰色直筒西裤','低帮小白鞋','藏青色西装外套'].sort());
+    await visit(page,'我的偏好');
+    await expect(page.locator('.wear-digest')).toContainText('记了 8 天');
+    await expect(page.locator('.ww-day')).toHaveCount(0);
+  });
+
+  test('另一页撤销实穿后，试搭保留原选择并提示重新核对',async({page})=>{
+    await open(page,'journal');
+    await button(page,'用我的衣橱搭配葡萄园晨光').click();
+    const fit=page.getByRole('dialog');
+    await button(fit,'从实穿记录带入').click();
+    const first=fit.locator('.fit-history-choices button').first();
+    const date=await first.locator('time').innerText();
+    await first.click();
+    const other=await page.context().newPage();
+    try {
+      await open(other,'preferences');
+      await button(other,'展开 11 天示例记录').click();
+      other.once('dialog',async dialog=>dialog.accept());
+      await button(other.locator('.ww-day').filter({hasText:date}),'撤销选定').click();
+      await expect(other.locator('.wear-digest')).toContainText('记了 7 天');
+    } finally { await other.close(); }
+    await expect(fit.getByRole('alert')).toContainText('原记录或衣物有变化');
+    await expect(button(fit,'今天穿了这套')).toBeDisabled();
+    await expect(button(fit,'固定整套去推荐')).toBeDisabled();
+    await button(fit,'撤回带入').click();
+    await expect(fit.getByRole('alert')).toHaveCount(0);
+    await expect(button(fit,'固定整套去推荐')).toBeEnabled();
+  });
+
   test('四季男装八套逐件试搭。先只选一件，再固定整套进入实际推荐',async({page})=>{
     test.setTimeout(65000);
     const external:string[]=[];
@@ -150,6 +215,7 @@ export function seasonCases(pages:boolean) {
     await visit(page,'四季衣志');
     await button(page,'用我的衣橱搭配葡萄园晨光').click();
     await expect(entry).toContainText('0 / 4');
+    await expect(button(entry,'从实穿记录带入')).toHaveCount(0);
     await expect(button(entry,'固定整套去推荐')).toBeDisabled();
     await page.keyboard.press('Escape');
     await visit(page,'我的衣橱');
