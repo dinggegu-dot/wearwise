@@ -95,6 +95,9 @@ test('保存冲突：别处已修改时提示刷新，保留填写内容且不�
 
 test('灵感归纳与永久反馈：标识、快照图、编辑与删除标记', async ({ page }) => {
   await page.goto('/preferences');
+  // 等待应用完成真实建库和首次读取，避免测试脚本用裸 indexedDB.open 抢先创建空库。
+  await expect(page.getByRole('region',{name:'灵感归纳'}).getByText('暂无灵感归纳')).toBeVisible();
+  await expect(page.getByRole('main').getByRole('alert')).toHaveCount(0);
   await seed(page);
   await page.reload();
 
