@@ -136,7 +136,7 @@ describe('白底图文识别与手改字段',()=>{
     await ready(queue);
     const run=vi.fn(async (_image:Blob,_signal:AbortSignal)=>job.promise);
     const pending=queue.assist(id,'device',run);
-    expect(run.mock.calls[0]).toEqual([white.blob,expect.any(AbortSignal)]);
+    expect(run.mock.calls[0]).toEqual([white.blob,expect.any(AbortSignal),expect.any(Function)]);
     queue.edit(id,'color','海蓝');
     job.resolve(candidate('换图的夹克'));
     await pending;
@@ -230,4 +230,71 @@ it.each(['before','after','picked','manual'])('本机款式的自动名称跟随
   expect(await queue.saveSelected([id])).toBe(1);
   expect(save).toHaveBeenCalledWith(expect.objectContaining({name,color:'浅蓝色'}),expect.any(Blob),expect.any(String));
   queue.dispose();
+});
+
+describe('入库时的模型进度',()=>{
+  it('在有效传输时延长等待，停止后白底和手填内容可以保存，迟到的状态和候选无效',async()=>{
+    const white=image();
+    const save=vi.fn(async()=>saved('ok'));
+    const q=new UploadTasks({prepare:async()=>white,save});
+    const [id]=q.add([photo()],'top');await ready(q);
+    q.edit(id,'name','我的白衬衫');q.edit(id,'color','白色');
+    const job=gate<RecognitionCandidate>();
+    vi.useFakeTimers();
+    try{
+      let notify!:(n:number)=>void, signal!:AbortSignal;
+      const task=q.assist(id,'device',async(_blob,s,report)=>{
+        signal=s;notify=n=>report?.({phase:'loading',loaded:n,total:99,retry:0});
+        return job.promise;
+      });
+      for(let i=1;i<=6;i++){await vi.advanceTimersByTimeAsync(20_000);notify(i);}
+      expect(signal.aborted).toBe(false);
+      expect(q.snapshot()[0].progress?.loaded).toBe(6);
+      q.useManual(id);
+      expect(signal.aborted).toBe(true);
+      notify(7);job.resolve(candidate('旧结果'));await task;
+      expect(q.snapshot()[0]).toMatchObject({status:'ready',manual:true,recognized:false,recognizing:false,
+        progress:undefined,white,draft:{name:'我的白衬衫',color:'白色'}});
+      expect(await q.saveSelected([id])).toBe(1);
+      expect(save).toHaveBeenCalledWith(expect.objectContaining({name:'我的白衬衫'}),white.blob,expect.any(String));
+    }finally{q.dispose();vi.useRealTimers();}
+  });
+});
+
+describe('白底处理挂起时仍能继续整理衣橱',()=>{
+  it('换图不会等待失去响应的旧任务，迟到的结果不回写',async()=>{
+    const hung=gate<PreparedImage>(),old=image(),current=image();
+    const prepare=vi.fn().mockReturnValueOnce(hung.promise).mockResolvedValue(current);
+    const q=new UploadTasks({prepare,save:vi.fn()});
+    const [id]=q.add([photo('旧照片.jpg'),photo('第二件.jpg')],'top');
+    q.replace(id,photo('新照片.jpg'));
+    await ready(q,2);
+    expect(prepare).toHaveBeenCalledTimes(3);
+    expect(prepare.mock.calls[0][1].aborted).toBe(true);
+    hung.resolve(old);
+    await Promise.resolve();
+    expect(q.snapshot()[0].white).toBe(current);
+    q.dispose();
+  });
+  it('按进度续期，卡住超过时限后只让这一件失败',async()=>{
+    vi.useFakeTimers();
+    const hung=gate<PreparedImage>();
+    const prepare=vi.fn().mockReturnValueOnce(hung.promise).mockResolvedValue(image());
+    const q=new UploadTasks({prepare,save:vi.fn()});
+    try{
+      q.add([photo('首张.jpg'),photo('下一张.jpg')],'top');
+      await vi.advanceTimersByTimeAsync(80_000);
+      const report=prepare.mock.calls[0][4];
+      report({phase:'loading',loaded:6,total:12,retry:0});
+      await vi.advanceTimersByTimeAsync(40_000);
+      expect(q.snapshot()[0].status).toBe('processing');
+      await vi.advanceTimersByTimeAsync(56_000);
+      expect(q.snapshot()[0].status).toBe('failed');
+      expect(q.snapshot()[0].imageError).toContain('白底处理超时');
+      expect(q.snapshot()[1].status).toBe('ready');
+      expect(prepare.mock.calls[0][1].aborted).toBe(true);
+      report({phase:'loading',loaded:11,total:12,retry:0});
+      expect(q.snapshot()[0].progress).toBeUndefined();
+    }finally{q.dispose();vi.useRealTimers();}
+  });
 });

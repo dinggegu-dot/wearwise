@@ -1,3 +1,4 @@
+import { open } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { button } from './decisions';
 
@@ -104,5 +105,54 @@ export function cameraCases(pages:boolean) {
     await expect.poll(()=>tracks(page)).toEqual(['ended']);
     await expect(page.getByRole('dialog',{name:'拍摄一件衣物'})).toHaveCount(0);
     await expect(button(page,'快速保存')).toBeEnabled();
+  });
+
+  test('中断后按原始字节续传白底模型，停止图文识别仍可保存手填资料',async({page})=>{
+    test.setTimeout(130000);
+    await page.addInitScript(()=>localStorage.setItem('wearwise-mode','real'));
+    await page.setViewportSize({width:390,height:844});
+    const ranges:(string|undefined)[]=[];
+    let resume!:()=>void,stop!:()=>void;
+    const waiting=new Promise<void>(done=>{resume=done;});
+    const clip=new Promise<void>(done=>{stop=done;});
+    const file=await open('public/models/birefnet/model_fp16.onnx','r');
+    const first=Buffer.alloc(512*1024);
+    try { await file.read(first,0,first.length,0); } finally { await file.close(); }
+    await page.route('**/models/birefnet/model_fp16.onnx',async route=>{
+      ranges.push(route.request().headers().range);
+      if (ranges.length===1) return route.fulfill({status:200,contentType:'application/octet-stream',body:first});
+      await waiting;
+      return route.continue();
+    });
+    await page.route('**/models/clip/vision-q8.onnx',async route=>{
+      await clip;
+      await route.abort().catch(()=>{});
+    });
+    try {
+      await page.goto(base+'/wardrobe'+(base?'/':''));
+      await button(page,'＋ 添加衣物').click();
+      await page.getByLabel('衣物照片（可选）').setInputFiles('public/demo/catalog/raw/14_raw_shirt_on_hanger.jpg');
+      const progress=page.getByRole('progressbar',{name:'白底模型加载进度'});
+      await expect(progress).toHaveAttribute('value',String(first.length));
+      await expect(progress).toHaveAttribute('max','98484532');
+      await expect(page.getByRole('status').filter({hasText:'正在续传白底模型'})).toBeVisible();
+      await expect.poll(()=>ranges).toEqual([undefined,'bytes=524288-']);
+      resume();
+      await button(page,'本机识别').click({timeout:90000});
+      await expect(page.getByRole('progressbar',{name:'识别模型加载进度'})).toBeVisible();
+      await expect(page.getByAltText('照片预览')).toBeVisible();
+      await page.getByLabel('名称',{exact:true}).fill('留下这件衬衫');
+      await button(page,'停止识别，保留白底图').click();
+      stop();
+      await expect(page.getByRole('progressbar')).toHaveCount(0);
+      await expect(page.getByLabel('名称',{exact:true})).toHaveValue('留下这件衬衫');
+      await page.getByLabel('颜色',{exact:true}).fill('米白色');
+      await button(page,'确认保存').click();
+      await expect(page.locator('.wardrobe-item h2')).toHaveText('留下这件衬衫');
+      await page.reload();
+      await expect(page.getByAltText('留下这件衬衫白底图')).toBeVisible();
+    } finally {
+      resume(); stop();
+    }
   });
 }
