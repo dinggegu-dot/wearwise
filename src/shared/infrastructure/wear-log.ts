@@ -2,7 +2,7 @@ import { beijingDate, isDateOnly } from '@/shared/domain/beijing-date';
 import { isCandidate, type Garment } from '@/modules/wardrobe';
 import { outfitResultSchema, snapshotOf } from '@/modules/session';
 import { liveQuery } from 'dexie';
-import { asProfile, modeSchema, rotationSetting, summarizeWear, type RotationMode } from '@/modules/wear-log/analysis';
+import { nextWearRevision, asProfile, modeSchema, rotationSetting, summarizeWear, type RotationMode } from '@/modules/wear-log/analysis';
 import { completeOutfit } from '@/modules/recommendation/choices';
 import { daySchema, dayPrefix, confirmedEntries, savedImages, type Change, type WearDay, type WearStatus } from '@/modules/wear-log';
 import { walkingSchema, type WalkingNote } from '@/modules/recommendation/choices';
@@ -31,7 +31,9 @@ export class WearLog {
   }
 
   async setRotation(value: RotationMode) {
-    await this.db.state.put({ key:rotationSetting, value:modeSchema.parse(value) });
+    await this.db.transaction('rw',this.db.state,async () => {
+      await this.db.state.bulkPut([{ key:rotationSetting, value:modeSchema.parse(value) },nextWearRevision()]);
+    });
   }
 
   private async stats(garments:Garment[], today:string) {
@@ -52,7 +54,8 @@ export class WearLog {
       const today = beijingDate(this.clock());
       const garments = (await this.db.garments.toArray()).filter(g => !g.deletedAt);
       const summary = await this.stats(garments,today);
-      return { ...summary, today, garments, mode:await this.rotation(), recent:await this.recent(30) };
+      const quarantined = await this.db.state.where('key').startsWith('wear.quarantine.').count();
+      return { ...summary, today, garments, quarantined, mode:await this.rotation(), recent:await this.recent(30) };
     });
   }
 
@@ -96,6 +99,7 @@ export class WearLog {
       } else {
         await this.db.state.delete(key);
       }
+      await this.db.state.put(nextWearRevision());
       if (before) await releaseImages(this.db,savedImages(before));
       return next;
     });
@@ -148,6 +152,7 @@ export class WearLog {
   async setWalking(id: string, fit: WalkingNote['fit'] | null) {
     await this.db.transaction('rw', this.db.state, this.db.garments, async () => {
       const key = walkPrefix + id;
+      await this.db.state.put(nextWearRevision());
       if (fit === null) return this.db.state.delete(key);
       const item = await this.db.garments.get(id);
       if (item?.category !== 'shoes' || item.deletedAt) throw new Error('请选择衣橱里的一双鞋。');

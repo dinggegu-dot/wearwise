@@ -3,6 +3,8 @@ import { beijingDate, beijingMidnight } from '@/shared/domain/beijing-date';
 import type { Garment } from '@/modules/wardrobe';
 
 export const rotationSetting = 'settings.rotation';
+export const wearRevision = 'settings.wearRevision';
+export const nextWearRevision = () => ({key:wearRevision, value:crypto.randomUUID()});
 export const rotationOptions = {
   balanced: '均衡轮换', familiar: '常穿优先', rediscover: '唤醒闲置', off: '不参考记录'
 } as const;
@@ -55,12 +57,15 @@ export function summarizeWear(garments:Pick<Garment,'id'|'createdAt'>[], rows:We
   }
   const byDay = new Map<string,Set<string>>();
   const seen = new Set<string>();
+  const confirmed = new Set<string>();
   for (const {garmentId:id,date} of rows) {
     const s = byId.get(id);
     const key = date + ':' + id;
-    if (!s || date > today || seen.has(key)) continue;
+    if (date > today || seen.has(key)) continue;
     seen.add(key);
     const days = ageInDays(date, today);
+    if (days < 30) confirmed.add(date);
+    if (!s) continue;
     s.last = Math.min(s.last ?? Infinity,days);
     delete s.unlogged;
     if (days >= 30) continue;
@@ -81,7 +86,7 @@ export function summarizeWear(garments:Pick<Garment,'id'|'createdAt'>[], rows:We
     }
   }
   return {
-    byId, days:byDay.size,
+    byId, days:confirmed.size,
     pairs:[...pairMap.values()].filter(pair => pair.days >= 2),
     idle:[...byId.values()].filter(isIdle).sort((a,b) => (b.last ?? b.unlogged!) - (a.last ?? a.unlogged!)),
     frequent:[...byId.values()].filter(item => item.month > 0).sort((a,b) => b.month-a.month || a.last!-b.last!)

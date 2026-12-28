@@ -4,7 +4,7 @@ import { inspirationSchema } from '@/modules/inspiration';
 import { summarizeInspirations } from '@/modules/inspiration/summaries';
 import { preferenceSchema } from '@/modules/preferences';
 import { garmentSchema, categories, type Media } from '@/modules/wardrobe';
-import { modeSchema, rotationSetting } from '@/modules/wear-log/analysis';
+import { nextWearRevision, modeSchema, rotationSetting } from '@/modules/wear-log/analysis';
 import { daySchema, savedImages, confirmedEntries } from '@/modules/wear-log';
 import { combinationKey, walkingSchema } from '@/modules/recommendation/choices';
 import { illustration } from '@/modules/demo';
@@ -88,7 +88,7 @@ async function checkImage(blob: Blob) {
 }
 
 function summary(data: Manifest) {
-  return { exportedAt: data.exportedAt, garments: data.garments.length, inspirations: data.inspirations.length,
+  return { exportedAt: data.exportedAt, rotation:data.rotation, garments: data.garments.length, inspirations: data.inspirations.length,
     preferences: data.preferences.filter(p => p.state === 'active').length, days: data.days.length, notes: data.notes.length };
 }
 export type BackupSummary = ReturnType<typeof summary>;
@@ -185,7 +185,10 @@ export class WardrobeBackup {
         ...data.notes.map(value => ({ key:walkPrefix + value.id, value }))
       ]);
       await db.wearEntries.bulkAdd(data.days.flatMap(confirmedEntries));
-      if (data.rotation) await db.state.put({ key:rotationSetting, value:data.rotation });
+      await db.state.put(nextWearRevision());
+      // 不能用备份里的开启状态覆盖本机已作出的退出选择。
+      if (data.rotation && (await db.state.get(rotationSetting))?.value !== 'off')
+        await db.state.put({ key:rotationSetting, value:data.rotation });
       const version = await db.meta.get('wardrobeRevision');
       await db.meta.put({ key:'wardrobeRevision', value:Number(version?.value ?? 0) + 1 });
     });

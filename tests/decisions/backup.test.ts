@@ -135,3 +135,15 @@ it('小体积大尺寸的灵感不能入库或覆盖正常旧图，保留可备�
   } finally { vi.unstubAllGlobals(); }
   expect((await backup.preview(await backup.exportFile())).inspirations).toBe(1);
 });
+
+it('不允许恢复的旧备份自动开启本机已关闭的穿着记忆',async()=>{
+  const {file} = await seed();
+  const {db} = services();
+  const log = new WearLog(db);
+  await log.setRotation('off');
+  const restore = new WardrobeBackup(db,'real');
+  expect((await restore.preview(file)).rotation).toBe('rediscover');
+  await restore.restore(file);
+  expect(await log.rotation()).toBe('off');
+  expect(await db.wearEntries.count()).toBe(3);
+});

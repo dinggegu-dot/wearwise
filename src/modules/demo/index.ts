@@ -4,6 +4,8 @@ import { summarizeInspirations } from '@/modules/inspiration/summaries';
 import type { Preference } from '@/modules/preferences';
 import type { RecognitionCandidate } from '@/modules/recognition';
 import type { GarmentSnapshot, HomeState, OutfitResult } from '@/modules/session/schema';
+import type { WearDay } from '@/modules/wear-log';
+import { shiftDate } from '@/modules/wear-log/analysis';
 import { beijingDate } from '@/shared/domain/beijing-date';
 import type { SceneTag, StyleTag } from '@/shared/domain/tags';
 
@@ -50,7 +52,7 @@ export interface DemoGarmentSpec {
 }
 
 /**
- * WearWise 12 件实拍白底胶囊衣橱（与四分钟实机演示完全一致）。
+ * WearWise 四季男装示例衣橱，12 件白底单品。
  * 低饱和中性色基底 + 牛仔蓝提亮，可组合出百余套不撞色日常与通勤搭配。
  */
 export const DEMO_CATALOG: readonly DemoGarmentSpec[] = [
@@ -416,6 +418,7 @@ export interface DemoSeedPayload {
   preferences?: Preference[];
   homeResult?: OutfitResult;
   homeState?: HomeState;
+  history?: WearDay[];
 }
 
 export interface DemoStore {
@@ -444,7 +447,7 @@ export class DemoService {
     const now = new Date().toISOString();
     const today = beijingDate(now);
 
-    // 1. 在 IndexedDB 事务外并行拉取 12 件实拍白底衣物 + 1 张实拍穿搭灵感图，保证事务原子性。
+    // 在事务外拉取图片。示例历史覆盖过去两个月，绝不生成今天或昨天的记录。
     const [garmentBlobs, inspBlob] = await Promise.all([
       Promise.all(DEMO_CATALOG.map(item => loadDemoAssetBlob(item.assetPath, item.category, item.color))),
       loadDemoAssetBlob(DEMO_INSPIRATION_SAMPLES[0].assetPath, 'outerwear', '卡其色')
@@ -469,13 +472,33 @@ export class DemoService {
         imageId,
         sourceType: 'demo',
         revision: 1,
-        createdAt: now,
+        createdAt: new Date(Date.parse(now) - 75 * 86400000).toISOString(),
         updatedAt: now
       };
       return { garment, media: { id: imageId, blob: garmentBlobs[index] }, slug: item.slug };
     });
 
     const bySlug = new Map(garments.map(entry => [entry.slug, entry.garment]));
+    const history:WearDay[] = ([
+      [2,'shirt-white','pants-lightgrey','sneakers-white'],
+      [4,'tshirt-offwhite','jeans-lightblue','sneakers-white'],
+      [7,'shirt-white','blazer-navy','trousers-charcoal','loafers-black'],
+      [10,'shirt-white','pants-lightgrey','sneakers-white'],
+      [12,'sweater-oatmeal','trousers-charcoal','loafers-black'],
+      [17,'tshirt-offwhite','jeans-lightblue','sneakers-white'],
+      [22,'shirt-white','blazer-navy','pants-lightgrey','loafers-black'],
+      [27,'sweater-oatmeal','jeans-lightblue','sneakers-white'],
+      [36,'shirt-white','trench-khaki','trousers-charcoal','loafers-black'],
+      [45,'sweater-oatmeal','trousers-charcoal','derby-brown'],
+      [52,'tshirt-offwhite','jacket-denim','jeans-lightblue','sneakers-white']
+    ] as [number,...string[]][]).map(([offset,...slugs]) => {
+      const snapshots = slugs.map(slug => toSnapshot(bySlug.get(slug)!));
+      return {
+        id:'sample-'+crypto.randomUUID(), date:shiftDate(today,-offset), status:'worn', revision:1,
+        updatedAt:new Date(Date.parse(now) - offset * 86400000).toISOString(),
+        choice:{resultId:crypto.randomUUID(),garmentIds:snapshots.map(g=>g.id),snapshots}
+      };
+    });
     const shirt = bySlug.get('shirt-white')!;
     const pants = bySlug.get('pants-lightgrey')!;
     const sneakers = bySlug.get('sneakers-white')!;
@@ -558,7 +581,7 @@ export class DemoService {
         { garmentId: sneakers.id, slot: 'shoes', layer: 0 }
       ],
       reason:
-        '白色棉质衬衫搭配浅灰色直筒休闲裤与低帮小白鞋，低饱和度中性配色干净利落，贴合你偏好直筒裤与舒适步行的长期记忆；适配深圳今日约 21°C 体感温度，早晚温差大时可顺手叠穿衣橱里的卡其色中长风衣。',
+        '衬衫袖口卷到小臂，浅灰长裤刚好搭在鞋面。深圳示例体感 21°C，傍晚起风时可以加一件卡其风衣。',
       basis: {
         label: `深圳 · ${month}月${day}日天气 · 长期偏好`,
         memory: true,
@@ -592,6 +615,7 @@ export class DemoService {
         garments: garments.map(({ garment, media }) => ({ garment, media })),
         inspirations: [{ inspiration: seededInspiration, media: { id: inspirationImageId, blob: inspBlob } }],
         preferences: [explicitPreference, ...inspirationSummaries, permanentFeedback],
+        history,
         homeResult,
         homeState
       },

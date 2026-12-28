@@ -81,11 +81,11 @@ it('真实 Node 路由与浏览器使用同一排序，拒绝越界频次、重�
 });
 
 async function setup() {
-  const {db,wardrobe:service} = services();
+  const {db,wardrobe:service,session} = services();
   const ids = await seedWardrobe(service);
   const pieces = (await service.list()).filter(g=>[ids.T1,ids.B1,ids.S1].includes(g.id));
   const log = new WearLog(db);
-  return {db,log,ids,pieces,service};
+  return {db,log,ids,pieces,service,session};
 }
 
 it('索引与日记同一事务，换掉的鞋、计划、跳过和撤销均不计，跨标签写冲突和缺图回滚',async()=>{
@@ -142,7 +142,26 @@ it('隔离旧库升级 v4 → v5，回填实穿索引，保留其他状态和换
     expect(next.verno).toBe(5);
     expect(await next.wearEntries.toArray()).toEqual(expect.arrayContaining(confirmedEntries(day)));
     expect(await next.wearEntries.count()).toBe(3);
-    expect(await new WearLog(next).get()).toEqual(day);
+    const migrated = new WearLog(next);
+    expect(await migrated.get()).toEqual(day);
+    expect((await migrated.overview()).quarantined).toBe(2);
+    expect(await migrated.recent()).toEqual([day]);
+    expect(await migrated.get('2026-01-01')).toBeUndefined();
     expect((await next.state.get('other'))?.value).toBe('保留');
   } finally { await next.delete(); }
+});
+
+it('保存推荐的最后一次事务检查能拦下另一页撤销实穿或关闭记忆',async()=>{
+  const {db,log,pieces,session} = await setup();
+  await session.saveSettingsDraft({...await session.getSettingsDraft(),weather:false});
+  const day = (await log.record(beijingDate(),pieces))!;
+  for (const operation of [()=>log.undo(day),()=>log.setRotation('off')]) {
+    const {guard}=await session.newRoundContext();
+    await operation();
+    await expect(session.commitNewRound({guard,weather:null,result:{garmentIds:pieces.map(g=>g.id),reason:'旧统计'},memoryUsed:true})).rejects.toThrow(/轮换方式/);
+    expect(await db.results.count()).toBe(0);
+  }
+});
+it('删除整套衣物不抹掉已经确认的天数',()=>{
+  expect(summarizeWear([],rows,today)).toMatchObject({days:6,frequent:[],idle:[]});
 });

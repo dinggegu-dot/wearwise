@@ -9,7 +9,7 @@ const opened: WearWiseDatabase[]=[];
 function setup() {const db=new WearWiseDatabase(`wearwise-test-demo-${crypto.randomUUID()}`);opened.push(db);return {db,demo:new DemoService(new DexieDemoStore(db))};}
 afterEach(async()=>{vi.unstubAllGlobals();for(const db of opened.splice(0))await db.delete();});
 describe('示例数据库',()=>{
- it('并发初始化一次写入十二件实拍衣物与完整三源记忆，重置递增版本并拒绝旧快照',async()=>{
+ it('并发初始化一次写入十二件衣物与完整三源记忆，重置递增版本并拒绝旧快照',async()=>{
   const {db,demo}=setup(); await Promise.all([demo.seed(),demo.seed()]);
   expect(await db.garments.count()).toBe(12);
   expect(await db.media.count()).toBe(13); // 12 件衣橱单品 + 1 条预置实拍穿搭灵感
@@ -36,13 +36,13 @@ describe('示例数据库',()=>{
   await expect(demo.seed(true)).rejects.toThrow('故障注入');
   expect((await db.garments.toArray()).map(g=>g.id).sort()).toEqual(ids);expect(await db.media.count()).toBe(13);
  });
- it('旧版 v1 示例库自动无损升级至 v2 实拍胶囊衣橱',async()=>{
+ it('旧版 v1 示例库自动无损升级至 v3 四季胶囊衣橱',async()=>{
   const {db,demo}=setup();
   await db.meta.put({ key: 'demoSeedVersion', value: 1 });
   await db.meta.put({ key: 'wardrobeRevision', value: 1 });
   await demo.seed(false);
   expect(await db.garments.count()).toBe(12);
-  expect((await db.meta.get('demoSeedVersion'))?.value).toBe(2);
+  expect((await db.meta.get('demoSeedVersion'))?.value).toBe(3);
  });
  it('禁止在真实库调用重置',async()=>{const db=new WearWiseDatabase(`wearwise-test-real-${crypto.randomUUID()}`);opened.push(db);await expect(new DemoService(new DexieDemoStore(db)).seed(true)).rejects.toThrow('仅可初始化示例衣橱');});
 });

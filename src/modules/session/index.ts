@@ -48,6 +48,7 @@ export function sameConditions(a: SettingsDraft, b: SettingsDraft): boolean {
 
 /** 推荐过程状态的持久化端口。每个写方法都是一次原子事务：失败时旧状态完整保留。 */
 export interface WriteGuard {
+  wearVersion?:string;
   versions: [string, number][];
   revision?: number;
   previous?: { roundId: string | null; draft: SettingsDraft | null; feedback: FeedbackDraft | null };
@@ -56,6 +57,7 @@ function guardFor(candidates: Garment[], revision?: number): WriteGuard {
   return { versions: candidates.map(g => [g.id, g.revision]), revision };
 }
 export interface SessionStore {
+  getWearVersion?():Promise<string>;
   getCity(): Promise<City | undefined>;
   setCity(city: City): Promise<void>;
   getSettingsDraft(): Promise<SettingsDraft | undefined>;
@@ -206,7 +208,8 @@ export class SessionService {
     if (!round) return undefined;
     const candidates = await this.wardrobe.candidates(now);
     return {
-      guard: guardFor(candidates, round.revision),
+      guard: { ...guardFor(candidates, round.revision),
+        ...(round.applied.memory && this.store.getWearVersion && {wearVersion:await this.store.getWearVersion()}) },
       seen: results.map(result => result.garmentIds),
       applied: round.applied, current, feedback: [...round.feedback].sort((a, b) => a.order - b.order),
       longTerm: round.applied.memory ? await this.preferences.listActive() : [],
@@ -220,6 +223,7 @@ export class SessionService {
     ]);
     const draft = stored ?? defaultSettingsDraft(now);
     const guard = guardFor(candidates, view.round?.revision ?? 0);
+    if (draft.memory && this.store.getWearVersion) guard.wearVersion = await this.store.getWearVersion();
     guard.previous = { roundId: view.round?.roundId ?? null, draft: stored ?? null, feedback: view.feedbackDraft ?? null };
     return { guard, draft, longTerm: draft.memory ? await this.preferences.listActive() : [], candidates };
   }
@@ -265,7 +269,8 @@ export class SessionService {
     const candidates = await this.wardrobe.candidates(now);
     return {
       home, current,
-      guard: guardFor(candidates, home?.revision ?? 0),
+      guard: { ...guardFor(candidates, home?.revision ?? 0),
+        ...(this.store.getWearVersion && {wearVersion:await this.store.getWearVersion()}) },
       seen: results?.map(result => result.garmentIds) ?? [],
       longTerm: await this.preferences.listActive(),
       candidates

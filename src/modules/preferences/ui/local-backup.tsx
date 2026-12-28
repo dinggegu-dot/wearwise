@@ -5,6 +5,7 @@ import { Download, FolderOpen, HardDrive } from 'lucide-react';
 import type { createServices } from '@/composition';
 import { useMode } from '@/composition/mode-provider';
 import type { BackupSummary } from '@/shared/infrastructure/wardrobe-backup';
+import { rotationOptions } from '@/modules/wear-log/analysis';
 import { beijingDate } from '@/shared/domain/beijing-date';
 
 export function LocalBackup({ services, onRestored }: {services:ReturnType<typeof createServices>; onRestored:()=>void}) {
@@ -59,6 +60,7 @@ export function LocalBackup({ services, onRestored }: {services:ReturnType<typeo
       </div>
       {info && <div className="ww-backup-check"><strong>{beijingDate(info.exportedAt)} 的备份</strong>
         <p>{info.garments} 件衣物 · {info.inspirations} 条灵感 · {info.preferences} 条偏好 · {info.notes} 条步行备注 · {info.days} 天穿着记录</p>
+        {info.rotation && <p>备份中的轮换方式为「{rotationOptions[info.rotation]}」。已在本机关闭穿着记忆时，恢复后仍保持关闭。</p>}
         <div className="ww-actions">
           <button className="ww-primary" type="button" disabled={working} onClick={() => void run(restore)}>确认恢复到空衣橱</button>
           <button className="ww-link" type="button" disabled={working} onClick={() => setPending(undefined)}>取消</button>

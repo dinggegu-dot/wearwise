@@ -1,3 +1,4 @@
+import { wearRevision } from '@/modules/wear-log/analysis';
 import { inspirationSchema, type Inspiration, type InspirationPatch, type InspirationStore } from '@/modules/inspiration';
 import { preferenceSchema, type Preference, type PreferencePatch, type PreferenceStore, type SummaryCandidate } from '@/modules/preferences';
 import {
@@ -171,6 +172,7 @@ export class DexiePreferenceStore implements PreferenceStore {
 
 // —————————————————— 推荐过程 ——————————————————
 export class DexieSessionStore implements SessionStore {
+  async getWearVersion() { return String((await this.db.state.get(wearRevision))?.value ?? 'initial'); }
   constructor(private readonly db: WearWiseDatabase) {}
   getCity() { return readState(this.db, stateKeys.city) as Promise<City | undefined>; }
   async setCity(city: City) { await this.db.transaction('rw', this.db.state, () => writeState(this.db, stateKeys.city, city)); }
@@ -343,6 +345,9 @@ export class DexieSessionStore implements SessionStore {
   }
   /** 在落库事务中复查发起请求时的版本，避免把旧理由配到刚改过的照片上。 */
   private async checkVersions(guard: WriteGuard, ids: string[]) {
+    // 最终校验必须与写入共用事务，防止取图期间另一页撤销实穿或关闭记忆。
+    if (guard.wearVersion !== undefined && await this.getWearVersion() !== guard.wearVersion)
+      throw new Error('穿着记录或轮换方式已修改，请重新生成。');
     const revisions = new Map(guard.versions);
     const items = await this.db.garments.bulkGet(ids);
     if (items.some(item => !item || revisions.get(item.id) !== (item.revision ?? 1)))

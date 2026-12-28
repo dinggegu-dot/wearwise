@@ -1,5 +1,5 @@
 import { dayPrefix, daySchema, confirmedEntries } from '@/modules/wear-log';
-import type { WearEntry } from '@/modules/wear-log/analysis';
+import { nextWearRevision, type WearEntry } from '@/modules/wear-log/analysis';
 import Dexie, { type Table, type Transaction } from 'dexie';
 import { garmentSchema, UNCERTAIN, type Garment, type GarmentPatch, type Media, type Pause, type WardrobeRepository, type MediaRepository } from '@/modules/wardrobe';
 import type { Feedback, FeedbackChoice, FeedbackRepository } from '@/modules/feedback';
@@ -50,11 +50,17 @@ export class WearWiseDatabase extends Dexie {
     }).upgrade(migrateToV4);
     this.version(5).stores({ wearEntries: '[garmentId+date], date, garmentId' }).upgrade(async tx => {
       const rows = await tx.table('state').where('key').startsWith(dayPrefix).toArray();
-      const entries = rows.flatMap(row => {
+      const entries:WearEntry[] = [];
+      for (const row of rows) {
         const parsed = daySchema.safeParse(row.value);
-        // 旧库的损坏行仍保留供恢复，绝不让其冒充另一日的穿着。
-        return parsed.success && row.key === dayPrefix + parsed.data.date ? confirmedEntries(parsed.data) : [];
-      });
+        if (parsed.success && row.key === dayPrefix + parsed.data.date) {
+          entries.push(...confirmedEntries(parsed.data));
+        } else {
+          // 留存原始值及原键，避免一个损坏的日记阻断全库读取和备份。
+          await tx.table('state').add({key:'wear.quarantine.'+crypto.randomUUID(),value:row});
+          await tx.table('state').delete(row.key);
+        }
+      }
       await tx.table('wearEntries').bulkAdd(entries);
     });
   }
@@ -161,10 +167,11 @@ async function checkImageReferences(db: WearWiseDatabase, ids: Iterable<string>,
     for (const s of p.feedback?.outfit.snapshots ?? []) unused.delete(s.imageId);
   }
   if (unused.size) for (const record of await db.state.toArray()) {
-    if (record.key.startsWith('wear.day.')) {
-      const day = record.value as import('@/modules/wear-log').WearDay;
-      for (const item of day.choice.snapshots) unused.delete(item.imageId);
-      if (day.change) unused.delete(day.change.to.imageId);
+    if (record.key.startsWith(dayPrefix) || record.key.startsWith('wear.quarantine.')) {
+      const raw = record.key.startsWith(dayPrefix) ? record.value : (record.value as StateRecord)?.value;
+      const day = raw as Partial<import('@/modules/wear-log').WearDay> | undefined;
+      if (Array.isArray(day?.choice?.snapshots)) for (const item of day.choice.snapshots) unused.delete(item?.imageId);
+      if (day?.change?.to) unused.delete(day.change.to.imageId);
       continue;
     }
     const value = record.value as { imageIds?: unknown; preference?: { imageIds?: unknown } | null; applied?: { preference?: { imageIds?: unknown } | null } };
@@ -291,7 +298,7 @@ export class DexieRecommendationStore implements RecommendationStore {
   }
   getFeedback(outfitId: string) { return this.db.feedback.get(outfitId); }
 }
-export const DEMO_SEED_VERSION = 2;
+export const DEMO_SEED_VERSION = 3;
 
 export class DexieDemoStore {
   private readonly uow: DexieUnitOfWork;
@@ -302,6 +309,23 @@ export class DexieDemoStore {
       if (tx.mode !== 'demo') throw new Error('仅可初始化示例衣橱');
       const oldRevision = Number((await tx.meta.get('wardrobeRevision'))?.value ?? 0);
       const currentVersion = Number((await tx.meta.get('demoSeedVersion'))?.value ?? 0);
+      // v2 已有全套单品，保留用户改名、暂停、删除、手动添加和原有日历。
+      // 既有演示库不回填虚构历史，重置后才能看到完整样例。
+      if (!reset && currentVersion < DEMO_SEED_VERSION && (currentVersion > 0 || oldRevision > 0 ||
+          (await Promise.all([this.db.garments,this.db.state,this.db.inspirations,this.db.preferences,this.db.results,
+            this.db.media,this.db.feedback,this.db.outfits].map(t=>t.count()))).some(n=>n>0))) {
+        const existing = await tx.garments.list();
+        const additions = currentVersion === 1 ? normalized.garments : [];
+        for (const {garment,media} of additions) {
+          if (existing.some(g=>g.name===garment.name && g.category===garment.category)) continue;
+          await tx.media.add(media);
+          await tx.garments.add(garment);
+        }
+        await tx.meta.put({key:'wardrobeRevision',value:oldRevision+1});
+        await tx.meta.put({key:'demoSeedVersion',value:DEMO_SEED_VERSION});
+        await tx.meta.remove('activeBatch');
+        return;
+      }
       if (!reset && currentVersion === DEMO_SEED_VERSION) {
         // 保留媒体 ID，避免重建示例库导致用户数据和历史搭配丢失。
         const candidates: { id: string; fresh: Blob; fallback: Blob }[] = [];
@@ -339,7 +363,7 @@ export class DexieDemoStore {
         return;
       }
       if (!reset && currentVersion > DEMO_SEED_VERSION) throw new Error('示例衣橱版本较新，请刷新页面。');
-      // 仅在重置或旧版升级时重建。
+      // 仅在重置或首次初始化时建立示例库。
       await tx.garments.clear();
       await tx.media.clear();
       await tx.outfits.clear();
@@ -359,6 +383,10 @@ export class DexieDemoStore {
         homeResult: normalized.homeResult,
         homeState: normalized.homeState
       });
+      const days = (normalized.history ?? []).map(day => daySchema.parse(day));
+      await this.db.state.bulkAdd(days.map(value => ({key:dayPrefix+value.date,value})));
+      await this.db.wearEntries.bulkAdd(days.flatMap(confirmedEntries));
+      await this.db.state.put(nextWearRevision());
       await tx.meta.put({ key: 'wardrobeRevision', value: oldRevision + 1 });
       await tx.meta.put({ key: 'demoSeedVersion', value: DEMO_SEED_VERSION });
       await tx.meta.remove('activeBatch');
