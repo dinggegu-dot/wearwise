@@ -1,6 +1,7 @@
 import type { Category, Garment, WardrobeService } from '.';
 import type { RecognitionCandidate } from '@/modules/recognition';
 import type { AssistedCandidate, LocalSuggestion } from '@/modules/recognition/local-clip';
+import type { ModelProgress, ReportProgress } from '@/modules/media/model-download';
 import type { ImageCrop, PreparedImage } from '@/modules/media/browser-image-processor';
 import { blankDraft, checkedDraft, type WardrobeDraft } from './draft';
 import { readTags } from './tag-adapter';
@@ -14,24 +15,53 @@ export interface UploadTask {
   imageError?: string; recognitionError?: string; saveError?: string; warnings: string[];
   saved?: Garment;
   source?:'sample'|'device'|'byok'|'server';
+  progress?: ModelProgress;
   suggestions?:LocalSuggestion[];
   suggestedName?:string;
 }
 interface Ports {
   requireTarget?: boolean;
+  backgroundOnline?: boolean;
   sample?:(file:File)=>boolean;
-  prepare(file: File, signal: AbortSignal, validated?: (image: PreparedImage) => void, crop?: ImageCrop): Promise<PreparedImage>;
+  prepare(file: File, signal: AbortSignal, validated?: (image: PreparedImage) => void, crop?: ImageCrop, report?: ReportProgress): Promise<PreparedImage>;
   recognize?: (image: Blob, signal: AbortSignal, file?: File) => Promise<RecognitionCandidate>;
   canRecognize?: (file: File) => boolean;
   save(draft: WardrobeDraft, white: Blob, requestId: string): ReturnType<WardrobeService['add']>;
 }
-type AssistedRun = (image:Blob,signal:AbortSignal)=>Promise<AssistedCandidate>;
+type AssistedRun = (image:Blob,signal:AbortSignal, report?: ReportProgress)=>Promise<AssistedCandidate>;
 type PendingRun = { source:'device'|'byok'; run:AssistedRun; finish:()=>void };
 type Runtime = { pending?: PendingRun; abort: AbortController; touched: Set<keyof WardrobeDraft>; initialDraft: WardrobeDraft; whiteOnly?: boolean; recognitionOnly?: boolean };
 function styledName(color:string,style:string) {
   return (color.trim()==='不确定'?'':color.trim())+style;
 }
 const message = (error: unknown) => error instanceof Error ? error.message : '处理失败，请重试。';
+
+// 外部库的推理有可能不响应 abort。即使旧任务迟迟不结束，取消、换图和下一件也能继续。
+// 本地传输每次有进度都可续期。云端没有传输回调，维持原有超时限制。
+async function waitForStage<T>(parent: AbortSignal, limit: number, message: string,
+  start:(signal:AbortSignal, renew:()=>void)=>Promise<T>): Promise<T> {
+  parent.throwIfAborted();
+  const deadline = new AbortController();
+  const signal = AbortSignal.any([parent, deadline.signal]);
+  const expire = () => deadline.abort();
+  let timer = setTimeout(expire, limit);
+  const renew = () => {
+    if (signal.aborted) return;
+    clearTimeout(timer);
+    timer = setTimeout(expire, limit);
+  };
+  let stop!: () => void;
+  const cancelled = new Promise<never>((_,reject) => {
+    stop = () => reject(new Error(message));
+    signal.addEventListener('abort',stop,{ once:true });
+  });
+  try {
+    return await Promise.race([cancelled,start(signal,renew)]);
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort',stop);
+  }
+}
 
 /** Memory-only queue shared by single and bulk editors. One image/model task at a time.
  * Identity + sequence + abort protect every completion; no UI or persistence side channel.
@@ -113,6 +143,13 @@ export class UploadTasks {
   }
   useManual(id: string) {
     const task = this.find(id); if (!task || ['saving', 'saved', 'awaiting-target'].includes(task.status)) return;
+    if (task.source==='device' && task.recognizing && task.white && !task.preparing) {
+      // 取消识别后仍可使用已完成的白底。保留手填字段，迟到的模型结果不能回写。
+      task.draft = this.withoutInferred(task);
+      task.sequence++;
+      this.runtime.get(id)!.abort.abort();
+      task.recognizing = false; task.progress = undefined; task.source = undefined;
+    }
     task.manual = true; task.recognitionError = undefined;
     if (task.status !== 'queued') this.settle(task);
     this.emit();
@@ -173,7 +210,7 @@ export class UploadTasks {
     task.draft = this.withoutInferred(task);
     task.source=undefined;
     task.suggestions=undefined; task.suggestedName=undefined;
-    task.crop = undefined; task.white = undefined; task.recognitionImage = undefined;
+    task.progress = undefined; task.crop = undefined; task.white = undefined; task.recognitionImage = undefined;
     task.recognized = false; task.preparing = false; task.recognizing = false; task.imageError = undefined; task.recognitionError = undefined; task.saveError = undefined; task.warnings = [];
     task.status = this.ports.requireTarget ? 'awaiting-target' : 'queued';
     task.selected = false; this.emit(); void this.pump();
@@ -185,7 +222,7 @@ export class UploadTasks {
     task.sequence++; task.file = undefined; task.recognitionImage = undefined; task.white = undefined;
     this.tasks = this.tasks.filter(task => task.id !== id); this.emit();
   }
-  async assist(id:string,source:'device'|'byok',run:(image:Blob,signal:AbortSignal)=>Promise<AssistedCandidate>) {
+  async assist(id:string,source:'device'|'byok',run:AssistedRun) {
     const task=this.find(id);
     if(this.closed || task?.white?.backgroundRemoval!=='removed' || task.imageError || !['ready','failed'].includes(task.status)) return;
     const runtime=this.runtime.get(id)!;
@@ -201,22 +238,23 @@ export class UploadTasks {
     });
   }
   private async recognize(task: UploadTask,image: PreparedImage,seq:number,runtime:Runtime,
-    assist?:(image:Blob,signal:AbortSignal)=>Promise<AssistedCandidate>, source?:UploadTask['source']) {
-    const run = assist ?? this.ports.recognize;
-    if (!run) return;
+    assist?:AssistedRun, source?:UploadTask['source']) {
+    const run = this.ports.recognize;
+    if (!run && !assist) return;
     task.source = source ?? (task.file && this.ports.sample?.(task.file) ? 'sample' : 'server');
     task.suggestions=undefined; task.suggestedName=undefined;
     task.warnings=[];
     const abort = runtime.abort;
     task.recognizing = true; task.recognized = false; task.recognitionError = undefined; this.emit();
-    const deadline = new AbortController();
-    const timer = setTimeout(() => deadline.abort(), 95_000);
     try {
-      const signal = AbortSignal.any([abort.signal, deadline.signal]);
-      const candidate:AssistedCandidate = await Promise.race([
-        assist ? assist(image.blob, signal) : run(image.blob, signal, task.file),
-        new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(new Error('AI 识别超时或已取消，请重试或手动填写。')), { once: true })),
-      ]);
+      const candidate: AssistedCandidate = await waitForStage(abort.signal,95_000,'AI 识别超时或已取消，请重试或手动填写。',
+        (signal,renew) => {
+          const report: ReportProgress = progress => {
+            if (!this.valid(task,seq,abort) || signal.aborted || !task.recognizing) return;
+            renew(); task.progress = progress; this.emit();
+          };
+          return assist ? assist(image.blob, signal, source==='device' ? report : undefined) : run!(image.blob, signal, task.file);
+        });
       if (!this.valid(task, seq, abort)) return;
       const { candidateId: _id, warnings, suggestions, ...fields } = candidate;
       task.suggestions=suggestions;
@@ -244,7 +282,12 @@ export class UploadTasks {
         task.suggestedName=suggestions[0]?.name;
       }
     } catch (error) { if (this.valid(task, seq, abort)) task.recognitionError = message(error); }
-    finally { clearTimeout(timer); if (this.valid(task, seq, abort)) { task.recognizing = false; this.emit(); } }
+    finally {
+      if (this.valid(task, seq, abort)) {
+        if (source==='device') task.progress = undefined;
+        task.recognizing = false; this.emit();
+      }
+    }
   }
   private async pump() {
     if (this.running || this.closed) return;
@@ -279,18 +322,24 @@ export class UploadTasks {
         }
         let recognition: Promise<void> | undefined;
         try {
-          const result = await this.ports.prepare(task.file!, abort.signal, source => {
-            if (!this.valid(task!, seq, abort)) return;
-            task!.recognitionImage = source;
-            if (needsRecognition) recognition = this.recognize(task!, source, seq, runtime);
-          }, task.crop);
+          const imageTask = task;
+          const result = await waitForStage(abort.signal,this.ports.backgroundOnline ? 195_000 : 95_000,
+            '白底处理超时，请重试，或移除图片后先手动保存。', (signal,renew) =>
+              this.ports.prepare(imageTask.file!, signal, source => {
+                if (!this.valid(imageTask,seq,abort) || signal.aborted || !imageTask.preparing) return;
+                imageTask.recognitionImage = source;
+                if (needsRecognition) recognition = this.recognize(imageTask,source,seq,runtime);
+              }, imageTask.crop, progress => {
+                if (!this.valid(imageTask,seq,abort) || signal.aborted || !imageTask.preparing) return;
+                renew(); imageTask.progress = progress; this.emit();
+              }));
           if (this.valid(task, seq, abort)) {
             if (result.backgroundRemoval !== 'removed') task.imageError = '白底处理失败：当前结果仍有原背景，请重试或更换图片，不能保存。';
             else { task.white = result; task.imageError = undefined; }
           }
         } catch (error) { if (this.valid(task, seq, abort)) task.imageError = message(error); }
         finally {
-          if (this.valid(task, seq, abort)) { task.preparing = false; this.emit(); }
+          if (this.valid(task, seq, abort)) { task.preparing = false; task.progress = undefined; this.emit(); }
           // Await recognition too, bounding large image memory and paid-request concurrency to one.
           await recognition;
           if (this.valid(task, seq, abort)) { this.settle(task); this.emit(); }

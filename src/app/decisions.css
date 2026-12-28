@@ -386,3 +386,11 @@ textarea { font:inherit; }
 .ww-saved-names { font-size:13px; color:var(--ww-muted); overflow-wrap:anywhere; padding:3px 0 7px; line-height:1.6; }
 .ww-missing .ww-actions { justify-content:flex-start; gap:18px; margin-top:6px; }
 .ww-missing .ww-actions .ww-link { margin-left:0; text-decoration:underline; text-underline-offset:4px; }
+
+.ww-model-progress { padding:9px 0; color:var(--ww-ink, #0b243f); }
+.ww-model-progress > div { display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:4px 12px; font-size:13px; line-height:1.6; }
+.ww-model-progress > div span:last-child { font-variant-numeric:tabular-nums; white-space:nowrap; color:#555e66; }
+.ww-model-progress progress { display:block; margin-top:7px; width:100%; height:4px; border:0; background:#e7e3dc; accent-color:#173b55; }
+.ww-model-progress progress::-webkit-progress-bar { background:#e7e3dc; }
+.ww-model-progress progress::-webkit-progress-value { background:#173b55; }
+.ww-model-progress progress::-moz-progress-bar { background:#173b55; }

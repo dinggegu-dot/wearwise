@@ -12,6 +12,7 @@ import { BlobImage, Modal, SavedImage, TagSummary, WardrobeFields, type EditDraf
 import { useLocalStudy, studyPieces, studyUrl } from '@/modules/demo/local-study';
 import { GarmentCamera } from './garment-camera';
 import { recognizeOnDevice } from '@/modules/recognition/local-clip';
+import { ModelProgressView } from './model-progress';
 import { UploadPanel } from './upload-panel';
 
 type Services = ReturnType<typeof createServices>;
@@ -48,11 +49,12 @@ function useQueue(services: Services, mode: Mode, item?: Garment) {
   const allowDemoRaw = mode === 'demo';
   const [queue] = useState(() => new UploadTasks({
     requireTarget: online || recognition,
+    backgroundOnline: online,
     sample:file=>allowDemoRaw && !!findDemoRawSample(file),
-    prepare: (file, signal, validated, crop) => {
+    prepare: (file, signal, validated, crop, report) => {
       const sample = allowDemoRaw ? findDemoRawSample(file) : undefined;
       if (sample) return prepareDemoRawSample(sample, file, signal, validated);
-      return prepareImage(file, signal, validated, online ? removeBackgroundOnline : undefined, crop);
+      return prepareImage(file, signal, validated, online ? removeBackgroundOnline : undefined, crop, report);
     },
     canRecognize: recognition
       ? () => true
@@ -223,7 +225,7 @@ export function WardrobeEditor({ services, mode, category, item, onClose, onSave
           </div>
         )}
         <p className="muted upload-hint">{hint}</p>
-        <p className="muted upload-hint">{processing}。{paid && '使用 OpenRouter 可能产生费用。'}</p>
+        <p className="muted upload-hint">{processing}。{paid ? '使用 OpenRouter 可能产生费用。' : '首次使用白底约 98 MB，图文识别另需约 89 MB。'}</p>
         {task && <button type="button" className="secondary-button" disabled={busy} onClick={discardPhoto}>{item ? '放弃新图片，保留原有白底图' : '移除图片，保留手填内容'}</button>}
       </div>
       <div className="ww-entry-fields">
@@ -268,7 +270,8 @@ export function BatchEditor({ services, mode, category, onClose, onSaved, setLoc
     <div className="batch-list">{tasks.map(task => <article className="batch-row" key={task.id} data-task-id={task.id}>
       <BlobImage blob={task.white?.blob ?? task.file} alt={`${task.draft.name || task.filename}预览`}/>
       <div className="batch-info"><h3>{task.draft.name || task.filename}</h3><p className={task.status === 'failed' ? 'inline-error' : 'success-text'} role="status">{task.status==='ready' && task.recognitionError ? '白底已完成，请手动核对' : statusLabels[task.status]}</p>
-        {task.status === 'processing' && <small>{task.preparing ? '白底处理中' : '正在识别资料'}…</small>}
+        {task.progress && <ModelProgressView progress={task.progress} stage={task.preparing ? '白底' : '识别'}/>}
+        {task.status === 'processing' && !task.progress && <small>{task.preparing ? '白底处理中' : '正在识别资料'}…</small>}
         {task.imageError && <p className="inline-error">{task.imageError}</p>}{task.recognitionError && <p className="inline-error">{task.recognitionError}</p>}{task.saveError && <p className="inline-error" role="alert">{task.saveError}</p>}
       </div>
       <div className="batch-row-actions">
