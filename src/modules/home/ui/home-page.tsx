@@ -1,7 +1,9 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { JournalCover } from '@/modules/demo/journal';
+import { openingPreviews, type OpeningPhotos } from '../opening';
+import { OpeningLook } from './opening-look';
+import { JournalCover } from '@/modules/demo/journal-cover';
 import { WearDigest, RotationControl } from '@/modules/wear-log/rotation-ui';
 import { ArrowRight, Shirt, CalendarDays, RefreshCw, PencilLine, Check } from 'lucide-react';
 import { createServices } from '@/composition';
@@ -20,8 +22,10 @@ import type { GarmentSnapshot, OutfitResult } from '@/modules/session';
 type Thumbnail = Pick<GarmentSnapshot, 'id' | 'name' | 'imageId'>;
 type Action = { kind: 'generate' | 'swap-outfit' | 'swap-item'; target?: string };
 
-export function HomePage() {
+export function HomePage({photos}:{photos?:OpeningPhotos}) {
   const { mode, engine } = useMode();
+  const opening = mode === 'demo' ? photos : undefined;
+  const [previews, setPreviews] = useState<ReadonlyMap<string,string>>();
   const [items, setItems] = useState<Garment[]>([]);
   const [history, setHistory] = useState<OutfitResult[]>([]);
   const [applied, setApplied] = useState<HomeDraft>();
@@ -47,10 +51,11 @@ export function HomePage() {
       ]);
       const state = home.current ? await services.session.resultStatus(home.current) : undefined;
       if (!alive.current || seq !== reads.current) return;
+      if (opening) setPreviews(openingPreviews(opening, home.home, home.current, candidates));
       setItems(candidates); setApplied(home.home?.applied); setHistory(home.results ?? []); setToday(beijingDate());
       setCurrent(home.current); setTotal(counts.total); setThumbnails(thumbs); setStatus(state); setReady(true); setReadError('');
     } catch { if (alive.current && seq === reads.current) setReadError('首页数据读取失败，请重试。'); }
-  }, [services]);
+  }, [services, opening]);
   useEffect(() => {
     alive.current = true; void refresh();
     const read = () => { void refresh(); };
@@ -122,6 +127,7 @@ export function HomePage() {
     </div>
     <small>只用于首页。{engine === 'byok' || engine === 'cloud' ? '生成会使用云端推荐。' : '可随时调整。'}</small>
   </form>;
+  if (opening && !ready && !readError) return <OpeningLook photos={opening}/>;
   return <div className="ww-home">
     {mode==='demo' && <JournalCover/>}
     <section aria-label="今日穿搭" aria-busy={!!busy} className="ww-today">
@@ -135,12 +141,12 @@ export function HomePage() {
       {readError && <div role="alert">{readError} <button onClick={() => void refresh()}>重试读取</button></div>}
       {!ready && !readError && <p role="status">正在读取首页…</p>}
       {ready && <div className={'ww-look' + (!current ? ' ww-look-empty' : '')}>
-        {current ? <div className="ww-canvas">
+        {current ? <div className="ww-canvas" data-opening={!!previews?.size}>
           <div className="ww-canvas-top"><span>{mode === 'demo' ? '示例衣橱' : '我的衣橱'} / {current.snapshots.length} 件</span>
             <span>{history.length > 1 ? '本轮第 ' + history.length + ' 套' : current.basis.knowledgeVersion?.startsWith('local-') ?
               '免 Key 推荐' : current.basis.knowledgeVersion ? '云端推荐' : mode === 'demo' ? '示例搭配' : '搭配预览'}</span>
           </div>
-          <OutfitFlatLay result={current} load={loadImage}/>
+          <OutfitFlatLay result={current} load={loadImage} previews={previews}/>
         </div> : <div className="ww-first">
           <Shirt size={44} strokeWidth={1.1}/>
           <h2>{total === 0 ? '你的衣橱还是空的' : missing ? '还差几件' : '衣橱准备好了'}</h2>

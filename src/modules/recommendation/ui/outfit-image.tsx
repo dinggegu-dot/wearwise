@@ -9,7 +9,7 @@ type ImageState = {
   attempt: number;
 } & ({ phase: 'loading' | 'missing' | 'error' } | { phase: 'decoding' | 'ready'; url: string });
 
-function ImagePreview({ imageId, name, load }: { imageId: string; name: string; load: LoadImage }) {
+function ImagePreview({ imageId, name, load, preview }: { imageId: string; name: string; load: LoadImage; preview?: string }) {
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<ImageState>({ load, attempt, phase: 'loading' });
 
@@ -42,7 +42,8 @@ function ImagePreview({ imageId, name, load }: { imageId: string; name: string; 
     {url && <img src={url} alt={name} width={160} height={160}
       className={current.phase === 'ready' ? 'outfit-img-loaded' : 'outfit-img-pending'}
       onLoad={() => finish('ready')} onError={() => finish('error')} />}
-    {current.phase !== 'ready' && <div className="outfit-placeholder" role="status" style={{ padding: 6, gap: 4 }}>
+    {loading && preview ? <img className="outfit-preview" src={preview} alt="" width={320} height={320}/> :
+      current.phase !== 'ready' && <div className="outfit-placeholder" role="status" style={{ padding: 6, gap: 4 }}>
       <span>{loading ? '图片加载中…' : current.phase === 'missing' ? '暂无图片' : '图片读取失败'}</span>
       {current.phase === 'error' && <button type="button" aria-label={`重新加载${name}的图片`}
         style={{ border: '1px solid #ced8c8', borderRadius: 6, padding: '2px 8px', cursor: 'pointer' }}
@@ -53,13 +54,15 @@ function ImagePreview({ imageId, name, load }: { imageId: string; name: string; 
 
 export function OutfitImage({
   item,
-  load
+  load,
+  preview
 }: {
   item: Pick<GarmentSnapshot, 'id' | 'name' | 'imageId'>;
   load: LoadImage;
+  preview?: string;
 }) {
   return <figure className="outfit-item">
-    <ImagePreview key={`${item.id}:${item.imageId}`} imageId={item.imageId} name={item.name} load={load} />
+    <ImagePreview key={`${item.id}:${item.imageId}`} imageId={item.imageId} name={item.name} load={load} preview={preview} />
     <figcaption>{item.name}</figcaption>
   </figure>;
 }

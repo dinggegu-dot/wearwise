@@ -1,5 +1,11 @@
 # WearWise 当前功能、结构与缺口
 
+## 2026 年 12 月 28 日 · 首次打开
+
+公开首页随 HTML 提供一套只读男装、四季衣志和视频入口。已有真实衣橱偏好的浏览器会在绘制前隐藏示例搭配。脚本和示例入库准备好后，本机数据接管换搭、试搭和记录。示例初始化失败时保留只读入口和重试按钮。Node 服务仍默认使用真实衣橱。
+
+[首屏需求与取舍](INSTANT-HOME.md) · [限速实测与复跑](INSTANT-HOME-RESULTS.md) · [问题 #53](https://github.com/dinggegu-dot/wearwise/issues/53)
+
 ## 2026 年 12 月 28 日 · 四季男装与实穿轮换
 
 从[在线首页](https://dinggegu-dot.github.io/wearwise/)进入，首访为 12 件男装与虚构穿着记录。「四季衣志」接入八套造型。通过「我的衣橱」拍照、手填或补记实穿。在首页和推荐页选择轮换方式。真实衣橱与示例分开。正式发布与合并状态以 [#47](https://github.com/dinggegu-dot/wearwise/issues/47) 的关联 PR 和 Pages 工作流为准。

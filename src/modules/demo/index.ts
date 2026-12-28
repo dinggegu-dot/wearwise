@@ -10,6 +10,11 @@ import { beijingDate } from '@/shared/domain/beijing-date';
 import type { SceneTag, StyleTag } from '@/shared/domain/tags';
 
 export const DEMO_GARMENT_COUNT = 12;
+export const OPENING_OUTFIT = ['shirt-white', 'pants-lightgrey', 'sneakers-white'] as const;
+
+export const campaign: Record<string,string> = {
+  'spring-1':'17_look_casual','autumn-1':'16_look_business','winter-1':'18_look_date'
+};
 
 export function demoAssetUrl(subpath: string) {
   const base = process.env.NEXT_PUBLIC_RUNTIME_TARGET === 'pages' ? '/wearwise/demo/catalog' : '/demo/catalog';
@@ -400,7 +405,9 @@ export const DEMO_INSPIRATION_SAMPLES: readonly DemoInspirationSample[] = [
 export async function loadDemoAssetBlob(relativePath: string, fallbackCategory = 'top', fallbackColor = '白色'): Promise<Blob> {
   if (typeof window !== 'undefined' && typeof fetch === 'function') {
     try {
-      const response = await fetch(demoAssetUrl(relativePath), {signal:AbortSignal.timeout(8000)});
+      const file = process.env.NEXT_PUBLIC_RUNTIME_TARGET === 'pages'
+        ? relativePath.replace(/^refs\//, 'refs/sample-') : relativePath;
+      const response = await fetch(demoAssetUrl(file), {signal:AbortSignal.timeout(8000)});
       if (response.ok) {
         const blob = await response.blob();
         if (blob.size > 0 && blob.type === 'image/jpeg') return blob;
@@ -502,9 +509,7 @@ export class DemoService {
         choice:{resultId:crypto.randomUUID(),garmentIds:snapshots.map(g=>g.id),snapshots}
       };
     });
-    const shirt = bySlug.get('shirt-white')!;
-    const pants = bySlug.get('pants-lightgrey')!;
-    const sneakers = bySlug.get('sneakers-white')!;
+    const [shirt, pants, sneakers] = OPENING_OUTFIT.map(slug => bySlug.get(slug)!);
 
     // 2. 预置 1 条真实穿搭灵感（与「我的偏好 → 灵感归纳」建立真实 sourceIds 联动）。
     const inspSample = DEMO_INSPIRATION_SAMPLES[0];

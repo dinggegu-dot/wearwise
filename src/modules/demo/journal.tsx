@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, ArrowUpRight, Check, ChevronRight } from 'lucide-react';
 import { createServices } from '@/composition';
-import { useMode } from '@/composition/mode-provider';
+import { useMode, useReadyMode } from '@/composition/mode-provider';
 import { Sheet } from '@/shared/ui/sheet';
 import { beijingDate } from '@/shared/domain/beijing-date';
 import { isCandidate, type Garment } from '@/modules/wardrobe';
@@ -15,28 +15,9 @@ import { notifyDay, useWearOverview, type Services } from '@/modules/wear-log/ro
 import { displayedItems, outfitsFromHistory, wearLabels, type WearDay } from '@/modules/wear-log';
 import { HistoryPicker, type HistoryPick } from './history-picker';
 import { wearLabel, isIdle, type WearStat } from '@/modules/wear-log/analysis';
-import { demoAssetUrl } from './index';
+import { campaign, demoAssetUrl } from './index';
 import { seasons, looks, magazine, matchPiece, piecesFor, seasonTitles, type Look, type Season } from './seasons';
 import { useLocalStudy, studyUrl } from './local-study';
-
-const campaign: Record<string,string> = {
-  'spring-1':'17_look_casual','autumn-1':'16_look_business','winter-1':'18_look_date'
-};
-
-export function JournalCover({compact=false}:{compact?:boolean}) {
-  const study = useLocalStudy();
-  const cover = (id:string) => study ? studyUrl(id) : demoAssetUrl('refs/'+campaign[id]+'.jpg');
-  return <Link href="/journal" className={'journal-cover'+(compact?' is-compact':'')} aria-label="翻阅四季衣志，查看八套男装">
-    <img className="cover-left" src={cover('spring-1')} alt="" data-study={study} fetchPriority="high"/>
-    <div className="cover-title">
-      <span className="small-caps">The Seasonal Edit</span>
-      <strong>四季衣志</strong>
-      <span className="cover-deck">十二件男装，八套四季搭配</span>
-      <span className="cover-link">翻阅本期 <ArrowRight size={16} strokeWidth={1.4}/></span>
-    </div>
-    <img className="cover-right" src={cover('autumn-1')} alt="" data-study={study}/>
-  </Link>;
-}
 
 function TryLook({services,look,items,stats,recent,today,close}:{
   services:Services; look:Look; items:Garment[]; stats:Map<string,WearStat>; recent:WearDay[]; today:string; close:()=>void;
@@ -183,10 +164,10 @@ function LookSpread({look,study,open,ready}:{look:Look;study:boolean;open:()=>vo
 }
 
 export function JournalPage() {
-  const {mode} = useMode();
+  const mode = useReadyMode();
   const study = useLocalStudy();
-  const services = useMemo(()=>createServices(mode),[mode]);
-  useEffect(()=>()=>services.dispose(),[services]);
+  const services = useMemo(()=>mode && createServices(mode),[mode]);
+  useEffect(()=>()=>services?.dispose(),[services]);
   const {data,error,retry} = useWearOverview(services);
   const [season,setSeason] = useState<Season>('春');
   const [active,setActive] = useState<Look>();
@@ -226,7 +207,7 @@ export function JournalPage() {
       </a>)}
     </aside>
     <p className="ww-caption">WearWise 独立选编。{study?'本机对照图取自原刊。':''}衣橱单品为替代搭配，原刊造型及商品以品牌官网为准。</p>
-    {active && data && <TryLook key={mode+'-'+active.id} services={services} look={active}
+    {active && data && services && <TryLook key={mode+'-'+active.id} services={services} look={active}
       recent={data.recent} today={data.today} items={data.garments.filter(g=>isCandidate(g))}
       stats={data.byId} close={()=>setActive(undefined)}/>}
   </div>;

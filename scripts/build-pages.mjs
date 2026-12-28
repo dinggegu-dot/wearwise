@@ -2,6 +2,7 @@ import { mkdtemp, cp, mkdir, symlink, writeFile, rm, access, readdir } from 'nod
 import { tmpdir } from 'node:os';
 import { join, resolve, relative } from 'node:path';
 import { spawn } from 'node:child_process';
+import { prepareDemo } from './prepare-demo.mjs';
 
 const root = process.cwd();
 const staging = await mkdtemp(join(tmpdir(), 'wearwise-pages-'));
@@ -29,6 +30,7 @@ try {
     const sub = relative(join(root,'src'),source); return sub !== join('app','api') && !sub.startsWith(join('app','api') + '/');
   }});
   try { await access(join(root,'public')); await cp(join(root,'public'),join(staging,'public'),{recursive:true}); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  await prepareDemo(staging);
   // Windows junctions work without enabling Developer Mode or granting symlink privileges.
   await symlink(resolve(root,'node_modules'),join(staging,'node_modules'),process.platform === 'win32' ? 'junction' : 'dir');
   const code = await new Promise((resolveCode,reject) => {

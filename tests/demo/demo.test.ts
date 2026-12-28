@@ -1,7 +1,9 @@
 import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WearWiseDatabase, DexieDemoStore, DexieRecommendationStore } from '@/shared/infrastructure/database';
-import { DemoService, createDemoFile, findDemoRawSample, findDemoInspiration, DEMO_RAW_GARMENT_SAMPLES, DEMO_INSPIRATION_SAMPLES } from '@/modules/demo';
+import { DemoService, DEMO_CATALOG, createDemoFile, findDemoRawSample, findDemoInspiration, DEMO_RAW_GARMENT_SAMPLES, DEMO_INSPIRATION_SAMPLES } from '@/modules/demo';
+import { openingPhotos, openingPreviews } from '@/modules/home/opening';
+import type { DemoSeedPayload } from '@/modules/demo';
 import { RecommendationService } from '@/modules/recommendation/service';
 import { RuleRecommendationEngine } from '@/modules/recommendation';
 import { ExampleWeatherProvider } from '@/modules/weather';
@@ -9,6 +11,26 @@ const opened: WearWiseDatabase[]=[];
 function setup() {const db=new WearWiseDatabase(`wearwise-test-demo-${crypto.randomUUID()}`);opened.push(db);return {db,demo:new DemoService(new DexieDemoStore(db))};}
 afterEach(async()=>{vi.unstubAllGlobals();for(const db of opened.splice(0))await db.delete();});
 describe('示例数据库',()=>{
+ it('只给首版示例中同一件原始衣物的照片提供预览，同名新衣、换图和新一轮均排除',async()=>{
+  let data!: DemoSeedPayload;
+  await new DemoService({seed:async payload=>{ data = payload; }}).seed();
+  const {homeResult:current,homeState:state}=data;
+  const pictures = openingPhotos(Object.fromEntries([
+    ...DEMO_CATALOG, ...DEMO_INSPIRATION_SAMPLES
+  ].map(item=>[item.assetPath,item.assetPath])));
+  const items = data.garments.map(e=>e.garment);
+  const original = openingPreviews(pictures,state,current,items);
+  expect(original.size).toBe(3);
+  const shirt = items.find(g=>g.name==='白色棉质衬衫')!;
+  expect(original.has(shirt.imageId)).toBe(true);
+  const sameName = {...shirt,id:'other',imageId:'other-photo'};
+  const rest = items.filter(g=>g!==shirt);
+  const changed = openingPreviews(pictures,state,current,[sameName,...rest]);
+  expect(changed.has(sameName.imageId)).toBe(false);
+  expect(changed.has(shirt.imageId)).toBe(false);
+  expect(openingPreviews(pictures,state,current,[{...shirt,imageId:'replace'},...rest]).size).toBe(2);
+  expect(openingPreviews(pictures,{...state!,revision:2},current,items).size).toBe(0);
+ });
  it('并发初始化一次写入十二件衣物与完整三源记忆，重置递增版本并拒绝旧快照',async()=>{
   const {db,demo}=setup(); await Promise.all([demo.seed(),demo.seed()]);
   expect(await db.garments.count()).toBe(12);

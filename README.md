@@ -6,6 +6,8 @@
 
 [![观看 WearWise 一分钟男装演示](public/demo/four-seasons.jpg)](https://dinggegu-dot.github.io/wearwise/demo/wearwise-60s.mp4)
 
+点开[在线示例](https://dinggegu-dot.github.io/wearwise/)就能看见白衬衫、浅灰长裤和小白鞋。可以先翻「四季衣志」，或点页顶的「60 秒演示」。等「换一套」出现后，就能用示例衣橱试搭。
+
 ## 用一分钟试一次轮换
 
 公开站首次进入示例模式，已有 12 件男装和 11 个虚构的实穿日。今天和昨天留空。以下数字对应刚建立的示例衣橱。旧示例库保留个人试改，如需完整初始数据，可用全新浏览器资料打开。重置示例会清除该模式下的改动。
@@ -70,5 +72,5 @@ npm run dev
 - 衣物、照片、偏好和穿着记录保存在当前浏览器 IndexedDB 中。示例和真实衣橱分库，端口和域名不同也不共享。换设备或清理前，先到「我的偏好 → 本机数据与备份」导出 `.wearwise` 文件。备份未加密，单份上限 256 MB。先预览，只能恢复到空的真实衣橱，密钥、临时参考图、推荐轮次和草稿不随备份迁移。
 - GitHub Pages 默认在浏览器计算，Node 版由自己的服务处理推荐。选择实时天气会访问 Open-Meteo。首页与推荐页共享所选城市。示例天气有明确标记。
 - 可选云端模型可能计费。Node 服务参考 [.env.example](.env.example)，用 `OPENROUTER_API_KEY` 和 `AI_MODEL` 配置推荐、识别及灵感分析，白底处理另行配置。Node 云端推荐可发送启用的参考原图。静态版自行配置密钥后，推荐只提取参考图色调，灵感云端分析会发送参考图，单品云端识别需确认白底图。实穿对第三方只提供排序提示，不发送日期、频次和穿着日历。
-- 使用 Next.js、React、TypeScript、Dexie 与 ONNX Runtime Web。[本轮 PRD](docs/project/FOUR-SEASONS.md) · [推荐与记忆规则](docs/project/RECOMMENDATION-MEMORY-RULES.md) · [现状与交接](docs/project/CURRENT-STATE.md) · [第三方声明](THIRD_PARTY_NOTICES.md) · [历史课程演示](docs/demo/README.md)
+- 使用 Next.js、React、TypeScript、Dexie 与 ONNX Runtime Web。[首屏测速](docs/project/INSTANT-HOME-RESULTS.md) · [四季男装 PRD](docs/project/FOUR-SEASONS.md) · [推荐与记忆规则](docs/project/RECOMMENDATION-MEMORY-RULES.md) · [现状与交接](docs/project/CURRENT-STATE.md) · [第三方声明](THIRD_PARTY_NOTICES.md) · [历史课程演示](docs/demo/README.md)
 - 仓库尚未指定开源许可证。复用或分发请联系项目所有者。

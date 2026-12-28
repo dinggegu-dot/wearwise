@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Play } from 'lucide-react';
 import { Sheet } from './sheet';
 
@@ -8,10 +8,23 @@ const base = process.env.NEXT_PUBLIC_RUNTIME_TARGET === 'pages' ? '/wearwise/dem
 
 export function Film() {
   const [open, setOpen] = useState(false);
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
   return <>
-    <button type="button" className="ww-film" aria-label="播放 60 秒演示" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+    <a className="ww-film" href={base+'wearwise-60s.mp4'} aria-label="播放 60 秒演示"
+      role={mounted ? 'button' : undefined} aria-haspopup={mounted ? 'dialog' : undefined}
+      onKeyDown={event => {
+        if (event.key !== ' ') return;
+        event.preventDefault();
+        if (!event.repeat) setOpen(true);
+      }}
+      onClick={event => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        setOpen(true);
+      }}>
       <Play size={14} strokeWidth={1.6}/>60 秒演示
-    </button>
+    </a>
     {open && <Sheet title="一分钟看懂 WearWise" close={() => setOpen(false)}>
       <video className="ww-film-player" aria-label="男装衣橱演示，含中文字幕" controls playsInline autoPlay muted
         src={base+'wearwise-60s.mp4'} poster={base+'four-seasons.jpg'}>

@@ -16,7 +16,7 @@ export function useSharedWeather() {
 }
 
 /** Shared display state lives above routes; saved outfit weather remains a separate snapshot. */
-export function SharedWeatherProvider({ mode, children }: { mode: Mode; children: React.ReactNode }) {
+export function SharedWeatherProvider({ mode, paused, children }: { mode: Mode; paused?: boolean; children: React.ReactNode }) {
   const services = useMemo(() => createServices(mode), [mode]);
   const [city, setCity] = useState<City>('深圳'), [weather, setWeather] = useState<Weather>();
   const [loading, setLoading] = useState(false), [ready, setReady] = useState(false);
@@ -35,6 +35,7 @@ export function SharedWeatherProvider({ mode, children }: { mode: Mode; children
     finally { if (mounted.current && seq === request.current) setLoading(false); }
   }, [services]);
   useEffect(() => {
+    if (paused) return () => services.dispose();
     mounted.current = true; let active = true;
     const initialize = async () => {
       try {
@@ -63,7 +64,7 @@ export function SharedWeatherProvider({ mode, children }: { mode: Mode; children
       active = false; mounted.current = false; request.current++; abort.current?.abort(); channel?.close();
       window.clearInterval(timer); window.removeEventListener('focus', focus); document.removeEventListener('visibilitychange', visibility); services.dispose();
     };
-  }, [services, mode, load]);
+  }, [services, mode, load, paused]);
   const changeCity = useCallback((next: City) => {
     const seq = ++cityVersion.current; request.current++; abort.current?.abort();
     cityRef.current = next; setCity(next); setWeather(undefined); setLoading(false); setSavingCity(true); setError('');
