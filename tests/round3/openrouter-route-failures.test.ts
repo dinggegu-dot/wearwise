@@ -20,7 +20,7 @@ const routes = [
 { name: '推荐', post: recommend, request: () => new Request('http://127.0.0.1:3000/api/recommendation', {
   method: 'POST', headers: { 'content-type': 'application/json' },
   body: JSON.stringify({
-    wardrobe: [testGarment('garment-1')],
+    wardrobe: [testGarment('garment-1'), testGarment('bottom', { category: 'bottom' }), testGarment('shoes', { category: 'shoes' })],
     conditions: {},
   }),
 }) },

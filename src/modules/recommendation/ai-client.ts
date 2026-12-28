@@ -1,8 +1,10 @@
 
+import { addEvidence, type WearProfile } from '@/modules/wear-log/analysis';
 import type { Garment, Category } from '@/modules/wardrobe';
 import type { WeatherSnapshot, GarmentSnapshot } from '@/modules/session/schema';
 import { getByokConfig, callByokRecommendation } from '@/shared/infrastructure/byok-openrouter';
 import { sampleImageRGB } from '@/modules/media/sample-image';
+import { checkChoiceLimits, planChoices, type Selection, type WalkingNote } from './choices';
 import { recommendLocally } from './local-smart-engine';
 
 /**
@@ -11,6 +13,12 @@ import { recommendLocally } from './local-smart-engine';
  */
 export interface AIRecommendationConditions {
   memory?: string[];
+  /** 仅限用户长期评价过的完整组合，不向模型传反馈主键或照片。 */
+  outfitFeedback?: Array<{ garmentIds: string[]; choice: 'like' | 'dislike' }>;
+  selection?: Selection;
+  walking?: WalkingNote[];
+  rotation?: WearProfile;
+  referenceTones?: string[];
   weather?: WeatherSnapshot;
   preference?: {
     text: string;
@@ -47,6 +55,7 @@ export interface AIRecommendationInput {
   wardrobe: Garment[];
   conditions: AIRecommendationConditions;
   operation?: AIRecommendationOperation;
+  seen?: string[][];
   referenceImages?: ReadonlyMap<string, Blob>;
 }
 
@@ -90,7 +99,12 @@ interface APIResponse {
   requestId?: string;
 }
 
+export type RecommendationEngine = 'device' | 'local' | 'cloud' | 'byok' | 'unknown';
+export const changedEngineMessage = '推荐服务的处理方式已变化。请刷新并确认本机或云端模式后再生成。';
+
 export interface AIRecommendationClientOptions {
+  /** 发起操作时页面已向用户显示的处理方式。 */
+  expectedEngine?: RecommendationEngine;
   source?: 'home' | 'recommendations';
   signal?: AbortSignal;
   fetcher?: typeof fetch;
@@ -112,7 +126,7 @@ function isRecommendationResult(
     ) &&
     new Set(result.garmentIds).size === result.garmentIds.length &&
     typeof result.reason === 'string' &&
-    result.reason.trim().length > 0 &&
+    result.reason.trim().length > 0 && result.reason.length <= 1000 &&
     typeof result.knowledgeVersion === 'string' &&
     result.knowledgeVersion.trim().length > 0
   );
@@ -139,8 +153,8 @@ function tone([r, g, b]: [number, number, number]): string {
   return r === max ? '红色' : '蓝色';
 }
 
-// 静态版只把色调加入本轮条件，不修改草稿，也不把参考图交给外部服务。
-async function pagesInput(input: AIRecommendationInput, signal?: AbortSignal): Promise<AIRecommendationInput> {
+// 色调单独传递，避免改变原句中固定、排除条件的边界。
+async function sampledInput(input: AIRecommendationInput, signal?: AbortSignal): Promise<AIRecommendationInput> {
   const preference = input.conditions.preference;
   if (!preference?.imageIds.length) return input;
   const colors = new Set<string>();
@@ -153,11 +167,14 @@ async function pagesInput(input: AIRecommendationInput, signal?: AbortSignal): P
     }
     signal?.throwIfAborted();
   }
-  const text = [preference.text, '参考图色调：' + [...colors].join('、')].filter(Boolean).join(' ');
+  const conditions = { ...input.conditions, referenceTones:[...colors] };
+  if (preference.text.trim() || preference.styleTags?.length) conditions.preference = { ...preference, imageIds:[] };
+  else delete conditions.preference;
   return {
     wardrobe: input.wardrobe,
     operation: input.operation,
-    conditions: { ...input.conditions, preference: { ...preference, text, imageIds: [] } }
+    seen: input.seen,
+    conditions
   };
 }
 
@@ -217,12 +234,11 @@ function buildRequest(input: AIRecommendationInput): {
   }
 
   const payload = {
-  wardrobe: input.wardrobe,
-  conditions: input.conditions,
-  ...(input.operation
-    ? { operation: input.operation }
-    : {})
-};
+    wardrobe: input.wardrobe,
+    conditions: input.conditions,
+    ...(input.seen?.length ? { seen: input.seen } : {}),
+    ...(input.operation ? { operation: input.operation } : {})
+  };
 
   // 无参考图：使用 JSON 请求。
   if (imageIds.length === 0) {
@@ -272,22 +288,44 @@ export async function requestAIRecommendation(
   input: AIRecommendationInput,
   options: AIRecommendationClientOptions = {}
 ): Promise<AIRecommendationResult> {
-  const request = buildRequest(input);
+  options.signal?.throwIfAborted();
+  checkChoiceLimits(input.wardrobe.length, input.seen?.length);
+  const pages = process.env.NEXT_PUBLIC_RUNTIME_TARGET === 'pages' && !options.fetcher;
+  let request = buildRequest(input);
+  // 能力未知时只允许本机推荐。处理方改变时，旧页面不能把原图或偏好发给新的处理方。
+  const expected = options.expectedEngine === 'cloud' ? 'cloud' : 'local';
+  const enforceEngine = !options.fetcher || !!options.expectedEngine;
+  const engineChanged = () => new AIRecommendationClientError('ENGINE_CHANGED',changedEngineMessage,false);
+  if (!pages && enforceEngine && input.conditions.preference?.imageIds.length) {
+    const capability = await (options.fetcher ?? fetch)('/api/capabilities', { signal: options.signal, cache: 'no-store' });
+    if (!capability.ok) throw new AIRecommendationClientError('CAPABILITIES', '无法确认参考图处理方式，请重试。', true);
+    if ((await capability.json()).recommendation?.engine !== expected) throw engineChanged();
+    if (expected === 'local') {
+      input = await sampledInput(input, options.signal);
+      request = buildRequest(input);
+    }
+  }
 
   // 静态在线体验版（GitHub Pages）无 Node 服务端路由：
   // 默认使用免 Key 本地智能搭配引擎；若用户主动在顶部配置了自有 OpenRouter Key，则直连 OpenRouter。
-  if (process.env.NEXT_PUBLIC_RUNTIME_TARGET === 'pages' && !options.fetcher) {
+  if (pages) {
     options.signal?.throwIfAborted();
-    const prepared = await pagesInput(input, options.signal);
+    const prepared = await sampledInput(input, options.signal);
     options.signal?.throwIfAborted();
     const byok = getByokConfig();
+    if (options.expectedEngine && (options.expectedEngine === 'byok') !== Boolean(byok)) throw engineChanged();
     if (byok) {
+      const plan = planChoices(prepared);
       try {
-        const result = await callByokRecommendation(prepared, byok, options.signal);
+        const result = await callByokRecommendation({
+          ...prepared, wardrobe: plan.eligible,
+          conditions: plan.modelConditions
+        }, byok, options.signal);
         if (!isRecommendationResult(result)) {
           throw new AIRecommendationClientError('INVALID_API_RESPONSE', '云端模型返回格式不正确。', false);
         }
-        return result;
+        plan.validate(result.garmentIds);
+        return addEvidence(result,plan.eligible,plan.modelConditions.rotation,prepared.conditions.weather?.apparentTemperature);
       } catch (error) {
         if (isAbortError(error)) throw error;
         if (error instanceof AIRecommendationClientError) throw error;
@@ -302,9 +340,11 @@ export async function requestAIRecommendation(
   }
 
   const fetcher = options.fetcher ?? fetch;
-  const headers = options.source
-    ? { ...request.headers, 'x-wearwise-recommendation-source': options.source }
-    : request.headers;
+  const headers = !options.source && !enforceEngine ? request.headers : {
+    ...request.headers,
+    ...(options.source && { 'x-wearwise-recommendation-source': options.source }),
+    ...(enforceEngine && { 'x-wearwise-recommendation-engine': expected })
+  };
 
   let response: Response;
 

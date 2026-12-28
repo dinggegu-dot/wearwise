@@ -1,4 +1,9 @@
 import { expect, test } from '@playwright/test';
+
+// 本组模拟已启用云端识别的服务。免 Key 取色由独立用例覆盖。
+test.beforeEach(async ({page}) => {
+  await page.route('**/api/capabilities', route => route.fulfill({json:{ recommendation:{ engine:'cloud' }, recognition:{ available:true } }}));
+});
 import path from 'node:path';
 
 const photo = path.resolve('tests/fixtures/generated-ui.jpg');

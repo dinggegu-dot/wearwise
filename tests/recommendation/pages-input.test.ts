@@ -43,7 +43,9 @@ describe('静态推荐页的参考图', () => {
     vi.stubGlobal('fetch', fetcher);
     await requestAIRecommendation(input('通勤'));
     const body = String(fetcher.mock.calls[0][1]?.body);
-    expect(body).toContain('通勤 参考图色调：蓝色');
+    const prompt = JSON.parse(body).messages[0].content;
+    expect(prompt).toContain('"text":"通勤"');
+    expect(prompt).toContain('"referenceTones":["蓝色"]');
     expect(body).not.toMatch(/private-image|image_url|base64/);
   });
   it('禁用偏好不读图，透明图明确失败', async () => {

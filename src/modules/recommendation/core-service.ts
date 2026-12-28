@@ -1,3 +1,4 @@
+import type { WearProfile } from '@/modules/wear-log/analysis';
 import { beijingDate } from '@/shared/domain/beijing-date';
 
 import type { Garment } from '@/modules/wardrobe';
@@ -5,16 +6,21 @@ import { WardrobeService } from '@/modules/wardrobe';
 import type { Weather, WeatherProvider } from '@/modules/weather';
 
 import {
+  sameConditions,
   SessionService,
   applyDraft,
   toWeatherSnapshot,
   type RoundState,
   type SettingsDraft,
+  type FeedbackDraft,
   type WeatherSnapshot,
   type HomeState
 } from '@/modules/session';
 
-import { requestAIRecommendation, type AIRecommendationConditions } from './ai-client';
+import type { Preference } from '@/modules/preferences';
+import type { AppliedConditions, RoundFeedback } from '@/modules/session';
+import { combinationKey, completeOutfit, hasSelection, missingPieces, homeDraftSchema, walkingRelevant, type HomeDraft, type WalkingNote } from './choices';
+import { requestAIRecommendation, type AIRecommendationConditions, type RecommendationEngine } from './ai-client';
 
 export class RecommendationCoreError extends Error {
   constructor(
@@ -100,27 +106,23 @@ export interface RecommendationCoreDependencies {
   wardrobe: WardrobeService;
   weather: WeatherProvider;
   now?: () => Date;
-  /** 仅在静态 Pages 的示例体验模式下放行示例天气，保证免外网时也能一键体验完整穿搭流程。 */
+  walkingNotes?: () => Promise<WalkingNote[]>;
+  wearProfile?: (garments:Garment[]) => Promise<WearProfile|undefined>;
+  /** 仅示例模式允许示例天气。 */
   allowExampleWeather?: boolean;
 }
 
-/**
- * 只比较真正影响推荐的设置。
- * 不比较 updatedAt，避免草稿时间变化造成误判。
- */
-function sameConditions(a: SettingsDraft, b: SettingsDraft): boolean {
-  return (
-    a.memory === b.memory &&
-    a.weather === b.weather &&
-    a.preference.enabled === b.preference.enabled &&
-    a.preference.text === b.preference.text &&
-    JSON.stringify(a.preference.imageIds) ===
-      JSON.stringify(b.preference.imageIds) &&
-    a.scene.enabled === b.scene.enabled &&
-    a.scene.selected === b.scene.selected &&
-    a.scene.custom === b.scene.custom &&
-    JSON.stringify(a.preference.styleTags) === JSON.stringify(b.preference.styleTags)
-  );
+type OperationOptions = { signal?:AbortSignal; expectedEngine?:RecommendationEngine; expectedResultId?:string|null };
+type GenerateOptions = OperationOptions & {
+  expectedDraft?:SettingsDraft;
+  expectedFeedback?:FeedbackDraft|null;
+  expectedCity?:WeatherSnapshot['city'];
+  expectedRevision?:number;
+};
+function requireSameResult(options:OperationOptions, actual?:string) {
+  if (options.expectedResultId !== undefined && options.expectedResultId !== (actual ?? null)) {
+    throw new RecommendationCoreError('RESULT_CHANGED','另一页已更新搭配，请刷新后再操作。');
+  }
 }
 
 /**
@@ -129,15 +131,7 @@ function sameConditions(a: SettingsDraft, b: SettingsDraft): boolean {
  * 外套为可选叠穿单品。
  */
 function hasCompleteOutfit(garments: Garment[]): boolean {
-  const hasShoes = garments.some(g => g.category === 'shoes');
-
-  const hasRegular =
-    garments.some(g => g.category === 'top') &&
-    garments.some(g => g.category === 'bottom');
-
-  const hasDress = garments.some(g => g.category === 'dress');
-
-  return hasShoes && (hasRegular || hasDress);
+  return !missingPieces(garments);
 }
 
 /**
@@ -160,30 +154,7 @@ function validateOutfit(
 
   if (selected.some(g => !g)) return false;
 
-  const items = selected as Garment[];
-
-  const count = (category: Garment['category']) =>
-    items.filter(g => g.category === category).length;
-
-  const shoes = count('shoes');
-  const tops = count('top');
-  const bottoms = count('bottom');
-  const dresses = count('dress');
-  const outerwear = count('outerwear');
-
-  if (shoes !== 1 || outerwear > 1) return false;
-
-  const regular =
-    tops === 1 &&
-    bottoms === 1 &&
-    dresses === 0;
-
-  const dress =
-    dresses === 1 &&
-    tops === 0 &&
-    bottoms === 0;
-
-  return regular || dress;
+  return completeOutfit(selected as Pick<Garment,'category'>[]);
 }
 
 /**
@@ -204,13 +175,67 @@ export class RecommendationCoreService {
   private readonly weather: WeatherProvider;
   private readonly now: () => Date;
   private readonly allowExampleWeather: boolean;
+  private readonly wearProfile?: RecommendationCoreDependencies['wearProfile'];
+  private readonly walkingNotes?: () => Promise<WalkingNote[]>;
 
   constructor(dependencies: RecommendationCoreDependencies) {
+    this.walkingNotes = dependencies.walkingNotes;
+    this.wearProfile = dependencies.wearProfile;
     this.session = dependencies.session;
     this.wardrobe = dependencies.wardrobe;
     this.weather = dependencies.weather;
     this.now = dependencies.now ?? (() => new Date());
     this.allowExampleWeather = dependencies.allowExampleWeather ?? false;
+  }
+
+  /** 只传入开启的条件和相关备注。原始偏好与反馈保留在设备，超量时优先最近的修改。 */
+  private async conditionsFor(
+    applied: Pick<AppliedConditions, 'weather' | 'memory' | 'selection' | 'scene' | 'preference'>,
+    candidates: Garment[], longTerm: Preference[], feedback: RoundFeedback[] = []
+  ) {
+    const conditions: AIRecommendationConditions = {};
+    if (applied.weather) conditions.weather = applied.weather;
+    if (applied.scene) conditions.scene = applied.scene;
+    if (applied.preference) conditions.preference = applied.preference;
+    if (hasSelection(applied.selection)) conditions.selection = applied.selection;
+    if (applied.memory && longTerm.length) {
+      const recent = longTerm.length <= 100 ? longTerm :
+        [...longTerm].sort((a, b) => a.updatedAt.localeCompare(b.updatedAt) || a.id.localeCompare(b.id)).slice(-100);
+      const notes = recent.filter(item => item.content.trim()).map(item =>
+        '【' + item.group + (item.feedback ? '/' + item.feedback.choice : '') + '】' + item.content);
+      if (notes.length) conditions.memory = notes;
+      // 只在原组合依然可用时参考整套评价。相同组合只采用最近一次评价。
+      const byId = new Map(candidates.map(g => [g.id,g]));
+      const ratings = new Map<string,{ garmentIds:string[]; choice:'like'|'dislike'; updatedAt:string }>();
+      for (const item of recent) {
+        const ids = item.feedback?.outfit?.garmentIds;
+        if (!ids || !item.feedback || !validateOutfit(ids,candidates)) continue;
+        const key = combinationKey(ids);
+        const rating = ratings.get(key);
+        if (rating && rating.updatedAt > item.updatedAt) continue;
+        if (item.feedback.outfit.snapshots.some(s => byId.get(s.id)?.category !== s.category)) continue;
+        ratings.set(key,{garmentIds:ids,choice:item.feedback.choice,updatedAt:item.updatedAt});
+      }
+      if (ratings.size) conditions.outfitFeedback = [...ratings.values()].map(({garmentIds,choice}) => ({garmentIds,choice}));
+    }
+    if (feedback.length) conditions.feedback = feedback.slice(-30).map(({ choice, reason }) => ({ choice, reason }));
+    if (applied.memory && this.wearProfile) {
+      const profile = await this.wearProfile(candidates);
+      if (profile) conditions.rotation = profile;
+    }
+    if (applied.memory && this.walkingNotes && walkingRelevant(conditions)) {
+      const shoes = new Set(candidates.filter(item => item.category === 'shoes').map(item => item.id));
+      const notes = (await this.walkingNotes()).filter(note => shoes.has(note.id));
+      if (notes.length) conditions.walking = notes;
+    }
+    return conditions;
+  }
+
+  private async checkWear(conditions:AIRecommendationConditions, candidates:Garment[], enabled:boolean) {
+    if (!enabled || !this.wearProfile) return;
+    if (JSON.stringify(conditions.rotation) !== JSON.stringify(await this.wearProfile(candidates))) {
+      throw new RecommendationCoreError('WEAR_CHANGED','穿着记录或轮换方式已变化，请重新生成。');
+    }
   }
 
   private async requireOutfitImages(items: Array<Pick<Garment, 'imageId'> | undefined>) {
@@ -229,20 +254,26 @@ export class RecommendationCoreService {
    * 新一轮生成：读取最新草稿；不继承旧轮临时反馈。
    */
   async generateNewRound(
-    options: { signal?: AbortSignal } = {}
+    options: GenerateOptions = {}
   ): Promise<NewRoundResult> {
     const now = this.now();
 
     // 1. 读取新一轮上下文。
     const context = await this.session.newRoundContext(now);
     const { draft, candidates, longTerm } = context;
+    if ((options.expectedDraft && !sameConditions(draft,options.expectedDraft)) ||
+      (options.expectedRevision !== undefined && options.expectedRevision !== context.guard?.revision) ||
+      (options.expectedDraft && JSON.stringify(options.expectedFeedback ?? null) !==
+        JSON.stringify(context.guard?.previous?.feedback ?? null))) {
+      throw new RecommendationCoreError('SETTINGS_CHANGED', '另一页已修改条件、反馈或当前搭配。草稿仍在，请刷新后确认再生成。');
+    }
 
     // 2. 衣橱完整性检查。
     if (!hasCompleteOutfit(candidates)) {
       return {
         status: 'insufficient-wardrobe',
         message:
-          '当前可用衣橱不足以组成完整搭配，需要上衣、下装和鞋，或连衣裙和鞋。'
+          '当前可用衣橱不足，需添加或恢复' + missingPieces(candidates) + '。'
       };
     }
 
@@ -251,6 +282,8 @@ export class RecommendationCoreService {
 
     if (draft.weather) {
       const city = await this.session.getCity();
+      if (options.expectedCity && city !== options.expectedCity)
+        throw new RecommendationCoreError('CITY_CHANGED', '当前城市已变化，请确认天气后再生成。');
 
       if (!city) {
         throw new RecommendationCoreError(
@@ -313,35 +346,7 @@ export class RecommendationCoreService {
     // 4. 由 Session 统一处理四项开关和空值。
     const applied = applyDraft(draft, weatherSnapshot, now);
 
-    // 5. 构造允许发送给模型的条件。
-    const conditions: AIRecommendationConditions = {};
-
-    if (applied.memory && longTerm.length > 0) {
-      conditions.memory = longTerm.map(item => {
-        const feedback = item.feedback
-          ? `/${item.feedback.choice}`
-          : '';
-
-        return `【${item.group}${feedback}】${item.content}`;
-      });
-    }
-
-    if (applied.weather) {
-      conditions.weather = applied.weather;
-    }
-
-    if (applied.preference) {
-      conditions.preference = {
-        text: applied.preference.text,
-        imageIds: [...applied.preference.imageIds],
-        styleTags: [...applied.preference.styleTags]
-      };
-    }
-
-    if (applied.scene) {
-      conditions.scene = applied.scene;
-    }
-
+    const conditions = await this.conditionsFor(applied, candidates, longTerm);
     // 新一轮不继承旧轮单次反馈。
     const referenceImages = new Map<string, Blob>();
 
@@ -368,11 +373,12 @@ export class RecommendationCoreService {
         conditions,
         ...(referenceImages.size ? { referenceImages } : {})
       },
-      { signal: options.signal, source: 'recommendations' }
+      { signal: options.signal, ...(options.expectedEngine && { expectedEngine:options.expectedEngine }), source: 'recommendations' }
     );
 
     options.signal?.throwIfAborted();
 
+    await this.checkWear(conditions,candidates,applied.memory);
     // 8. 再次检查设置，避免生成期间用户修改条件。
     const latestDraft = await this.session.getSettingsDraft();
 
@@ -423,6 +429,7 @@ export class RecommendationCoreService {
       {
         weather: weatherSnapshot,
         memoryUsed: applied.memory,
+        ...(context.guard && { guard: context.guard }),
         result: {
           garmentIds: aiResult.garmentIds,
           reason: aiResult.reason,
@@ -449,25 +456,26 @@ export class RecommendationCoreService {
    * - 新组合不能与当前组合完全相同。
    */
   async swapOutfit(
-    options: { signal?: AbortSignal } = {}
+    options: OperationOptions = {}
   ): Promise<SwapOutfitResult> {
     return this.runOutfitSwap('swap-outfit', options);
   }
 
   async feedbackSwap(
-    options: { signal?: AbortSignal } = {}
+    options: OperationOptions = {}
   ): Promise<SwapOutfitResult> {
     return this.runOutfitSwap('feedback-swap', options);
   }
 
   private async runOutfitSwap(
     kind: 'swap-outfit' | 'feedback-swap',
-    options: { signal?: AbortSignal } = {}
+    options: OperationOptions = {}
   ): Promise<SwapOutfitResult> {
     const now = this.now();
 
     // 1. 获取当前轮次上下文。
     const context = await this.session.adjustmentContext(now);
+    requireSameResult(options,context?.current?.id);
 
     if (!context?.current || !context.current.roundId) {
       return {
@@ -494,61 +502,16 @@ export class RecommendationCoreService {
     if (!hasCompleteOutfit(liveCandidates)) {
       return {
         status: 'insufficient-wardrobe',
-        message: '当前可用衣橱不足以组成完整搭配。'
+        message: '当前可用衣橱不足，需添加或恢复' + missingPieces(liveCandidates) + '。'
       };
     }
 
     const allowed = new Set(liveCandidates.map(g => g.id));
 
-    // 3. 组织本轮已经应用的条件。
-    const conditions: AIRecommendationConditions = {};
-
-    if (applied.memory && longTerm.length > 0) {
-      conditions.memory = longTerm.map(item => {
-        const feedbackLabel = item.feedback
-          ? `/${item.feedback.choice}`
-          : '';
-
-        return `【${item.group}${feedbackLabel}】${item.content}`;
-      });
+    if (kind === 'feedback-swap' && !feedback.length) {
+      return { status: 'no-feedback', message: '当前没有已成功保存的反馈，请先提交喜欢或不喜欢。' };
     }
-
-    if (applied.weather) {
-      conditions.weather = applied.weather;
-    }
-
-    if (applied.preference) {
-      conditions.preference = {
-        text: applied.preference.text,
-        imageIds: [...applied.preference.imageIds],
-        styleTags: [...applied.preference.styleTags]
-      };
-    }
-
-    if (applied.scene) {
-      conditions.scene = applied.scene;
-    }
-
-    // adjustmentContext 已按提交顺序排列。
-    // 本轮已成功保存的反馈均有效，原因允许为空。
-    const effectiveFeedback = feedback.map(item => ({
-      choice: item.choice,
-      reason: item.reason
-    }));
-
-    if (
-      kind === 'feedback-swap' &&
-      feedback.length === 0
-    ) {
-      return {
-        status: 'no-feedback',
-        message: '当前没有已成功保存的反馈，请先提交喜欢或不喜欢。'
-      };
-    }
-
-    if (effectiveFeedback.length > 0) {
-      conditions.feedback = effectiveFeedback;
-    }
+    const conditions = await this.conditionsFor(applied, liveCandidates, longTerm, feedback);
 
     // 4. 读取本轮已经应用的参考图。
     const referenceImages = new Map<string, Blob>();
@@ -572,6 +535,7 @@ export class RecommendationCoreService {
     const result = await requestAIRecommendation(
       {
         wardrobe: liveCandidates,
+        ...(context.seen?.length && { seen: context.seen }),
         conditions,
         operation: {
           kind,
@@ -579,11 +543,12 @@ export class RecommendationCoreService {
         },
         ...(referenceImages.size ? { referenceImages } : {})
       },
-      { signal: options.signal, source: 'recommendations' }
+      { signal: options.signal, ...(options.expectedEngine && { expectedEngine:options.expectedEngine }), source: 'recommendations' }
     );
 
     options.signal?.throwIfAborted();
 
+    await this.checkWear(conditions,liveCandidates,applied.memory);
     // 6. AI 返回后重新读取当前可用衣橱。
     const latestCandidates = await this.wardrobe.candidates(this.now());
 
@@ -657,6 +622,7 @@ export class RecommendationCoreService {
 
     const round = await this.session.commitAdjustment(
       {
+        ...(context.guard && { guard: context.guard }),
         expectedRoundId,
         kind,
         result: {
@@ -686,12 +652,13 @@ export class RecommendationCoreService {
    */
   async swapItem(
     targetGarmentId: string,
-    options: { signal?: AbortSignal } = {}
+    options: OperationOptions = {}
   ): Promise<SwapItemResult> {
     const now = this.now();
 
     // 1. 读取本轮已经应用的推荐上下文。
     const context = await this.session.adjustmentContext(now);
+    requireSameResult(options,context?.current?.id);
 
     if (!context?.current?.roundId) {
       return {
@@ -759,45 +726,7 @@ export class RecommendationCoreService {
       };
     }
 
-    // 4. 只组织已应用条件，不读取左侧尚未应用的草稿。
-    const conditions: AIRecommendationConditions = {};
-
-    if (applied.memory && longTerm.length > 0) {
-      conditions.memory = longTerm.map(item => {
-        const feedbackLabel = item.feedback
-          ? `/${item.feedback.choice}`
-          : '';
-
-        return `【${item.group}${feedbackLabel}】${item.content}`;
-      });
-    }
-
-    if (applied.weather) {
-      conditions.weather = applied.weather;
-    }
-
-    if (applied.preference) {
-      conditions.preference = {
-        text: applied.preference.text,
-        imageIds: [...applied.preference.imageIds],
-        styleTags: [...applied.preference.styleTags]
-      };
-    }
-
-    if (applied.scene) {
-      conditions.scene = applied.scene;
-    }
-
-    // 本轮有效反馈已经由 Session 按提交顺序排列。
-    // 本轮已成功保存的反馈均有效，原因允许为空。
-    const effectiveFeedback = feedback.map(item => ({
-      choice: item.choice,
-      reason: item.reason
-    }));
-
-    if (effectiveFeedback.length > 0) {
-      conditions.feedback = effectiveFeedback;
-    }
+    const conditions = await this.conditionsFor(applied, candidates, longTerm, feedback);
 
     // 5. 仅读取本轮已经启用的参考图。
     const referenceImages = new Map<string, Blob>();
@@ -831,11 +760,12 @@ export class RecommendationCoreService {
         },
         ...(referenceImages.size ? { referenceImages } : {})
       },
-      { signal: options.signal, source: 'recommendations' }
+      { signal: options.signal, ...(options.expectedEngine && { expectedEngine:options.expectedEngine }), source: 'recommendations' }
     );
 
     options.signal?.throwIfAborted();
 
+    await this.checkWear(conditions,candidates,applied.memory);
     // 7. 检查返回结果必须恰好替换一件衣物。
     if (
       aiResult.garmentIds.length !== current.garmentIds.length ||
@@ -921,6 +851,7 @@ export class RecommendationCoreService {
 
     const round = await this.session.commitAdjustment(
       {
+        ...(context.guard && { guard: context.guard }),
         expectedRoundId,
         kind: 'swap-item',
         targetGarmentId,
@@ -942,28 +873,30 @@ export class RecommendationCoreService {
   }
 
   /** Home operations always use current long-term records and today's selected-city weather. */
-  generateHome(options: { signal?: AbortSignal } = {}): Promise<HomeRecommendationResult> {
+  generateHome(options: OperationOptions & { draft?:HomeDraft } = {}): Promise<HomeRecommendationResult> {
     return this.runHome('generate', undefined, options);
   }
 
-  swapHomeOutfit(options: { signal?: AbortSignal } = {}): Promise<HomeRecommendationResult> {
+  swapHomeOutfit(options: OperationOptions = {}): Promise<HomeRecommendationResult> {
     return this.runHome('swap-outfit', undefined, options);
   }
 
-  swapHomeItem(targetGarmentId: string, options: { signal?: AbortSignal } = {}): Promise<HomeRecommendationResult> {
+  swapHomeItem(targetGarmentId: string, options: OperationOptions = {}): Promise<HomeRecommendationResult> {
     return this.runHome('swap-item', targetGarmentId, options);
   }
 
   private async runHome(
     kind: 'generate' | 'swap-outfit' | 'swap-item',
     targetGarmentId: string | undefined,
-    options: { signal?: AbortSignal }
+    options: OperationOptions & { draft?:HomeDraft }
   ): Promise<HomeRecommendationResult> {
     options.signal?.throwIfAborted();
     const now = this.now();
     const city = await this.session.getCity();
     if (!city) throw new RecommendationCoreError('CITY_REQUIRED', '请先选择城市，再生成今日穿搭。');
-    const { current, longTerm, candidates } = await this.session.homeContext(now);
+    const { current, home: previous, longTerm, candidates, guard, seen } = await this.session.homeContext(now);
+    requireSameResult(options,current?.id);
+    const applied = kind === 'generate' ? (options.draft && homeDraftSchema.parse(options.draft)) : previous?.applied;
     if (kind !== 'generate' && !current) return { status: 'no-current-outfit', message: '请先生成今日穿搭。' };
 
     const target = kind === 'swap-item' ? current?.snapshots.find(item => item.id === targetGarmentId) : undefined;
@@ -973,9 +906,7 @@ export class RecommendationCoreService {
       const alternatives = candidates.filter(item => item.category === target.category && !current!.garmentIds.includes(item.id));
       if (!alternatives.length) return { status: 'no-alternative', message: '暂无合适的替代衣物，已保留当前搭配。' };
     } else if (!hasCompleteOutfit(candidates)) {
-      const has = (category: Garment['category']) => candidates.some(item => item.category === category);
-      const missing = [!has('shoes') ? '鞋履' : '', !has('dress') && !has('top') ? '上衣或连衣裙' : '', !has('dress') && !has('bottom') ? '下装或连衣裙' : ''].filter(Boolean);
-      return { status: 'insufficient-wardrobe', message: `当前可用衣物不足，需添加或恢复：${missing.join('、')}。` };
+      return { status: 'insufficient-wardrobe', message: '当前可用衣物不足，需添加或恢复' + missingPieces(candidates) + '。' };
     }
 
     let weather: Weather;
@@ -987,16 +918,22 @@ export class RecommendationCoreService {
     if (!this.allowExampleWeather && (weather.example || weather.source === 'example')) throw new RecommendationCoreError('WEATHER_UNAVAILABLE', '首页推荐需要当前城市当天的真实天气。', true);
     const weatherSnapshot = toWeatherSnapshot(weather, ['temperature', 'apparentTemperature', 'temperatureMin', 'temperatureMax', ...(weather.weatherCode == null ? [] : ['weatherCode'])]);
     if (weatherSnapshot.date !== beijingDate(now)) throw new RecommendationCoreError('WEATHER_UNAVAILABLE', '天气不是今天的数据，请重新获取。', true);
-    const conditions: AIRecommendationConditions = { weather: weatherSnapshot };
-    if (longTerm.length) conditions.memory = longTerm.map(item => `【${item.group}${item.feedback ? `/${item.feedback.choice}` : ''}】${item.content}`);
+    const conditions = await this.conditionsFor({
+      memory: true, weather: weatherSnapshot, scene: null, selection: applied?.selection,
+      preference: applied?.text.trim() ? { text: applied.text.trim(), styleTags: [], imageIds: [] } : null
+    }, candidates, longTerm);
 
     const operation = target ? {
       kind: 'swap-item' as const, currentGarmentIds: [...current!.garmentIds], targetGarmentId: target.id,
       targetCategory: target.category, keptGarments
     } : kind === 'swap-outfit' ? { kind: 'swap-outfit' as const, currentGarmentIds: [...current!.garmentIds] } : undefined;
-    const result = await requestAIRecommendation({ wardrobe: candidates, conditions, ...(operation ? { operation } : {}) }, { ...options, source: 'home' });
+    const result = await requestAIRecommendation({
+      wardrobe: candidates, conditions, ...(operation && { operation }),
+      ...(kind === 'swap-outfit' && seen?.length && { seen })
+    }, { signal: options.signal, ...(options.expectedEngine && { expectedEngine:options.expectedEngine }), source: 'home' });
     options.signal?.throwIfAborted();
 
+    await this.checkWear(conditions,candidates,true);
     const latest = new Map((await this.wardrobe.candidates(this.now())).map(item => [item.id, item]));
     const retained = new Map(keptGarments.map(item => [item.id, item]));
     if (target) {
@@ -1018,6 +955,7 @@ export class RecommendationCoreService {
     if (latestHome.current?.id !== current?.id) throw new RecommendationCoreError('HOME_CHANGED', '首页搭配已被其他操作修改，请重试。');
     options.signal?.throwIfAborted();
     const home = await this.session.commitHome({ kind, weather: weatherSnapshot,
+      ...(guard && { guard }), ...(applied && { applied }),
       expectedResultId: current?.id ?? null, ...(target ? { targetGarmentId: target.id } : {}), result
     }, this.now());
     return { status: 'committed', home, garmentIds: result.garmentIds, knowledgeVersion: result.knowledgeVersion };

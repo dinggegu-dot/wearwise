@@ -81,5 +81,5 @@ test('仅在本次原始上传文件仍在内存时重新处理白底图', async
   await page.getByRole('button', { name: '确认保存' }).click();
   await page.locator('article').filter({ hasText: '白底重试测试' }).getByRole('button', { name: '编辑' }).click();
   await expect(page.getByRole('button', { name: '重新处理白底图' })).toHaveCount(0);
-  await expect(page.getByText('原始照片未保存；如需重新处理白底图，请重新选择照片。')).toBeVisible();
+  await expect(page.getByText('原始照片未保存，重新处理白底图时请再选择照片。')).toBeVisible();
 });

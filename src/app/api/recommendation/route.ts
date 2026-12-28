@@ -1,3 +1,4 @@
+import { profileSchema, modelRotation, addEvidence } from '@/modules/wear-log/analysis';
 import { z } from 'zod';
 import { AIError, aiAvailable, recommend } from '@/modules/recognition/infrastructure/ai-provider';
 import {
@@ -7,6 +8,8 @@ import {
 } from '@/modules/wardrobe';
 import { weatherSnapshotSchema, garmentSnapshotSchema } from '@/modules/session/schema';
 import { readRecommendationKnowledge } from '@/modules/recommendation/knowledge';
+import { ChoiceError, checkChoiceLimits, planChoices, selectionSchema, walkingSchema, walkingRelevant } from '@/modules/recommendation/choices';
+import { recommendLocally } from '@/modules/recommendation/local-smart-engine';
 import { STYLE_TAGS, SCENE_TAGS } from '@/shared/domain/tags';
 
 export const runtime = 'nodejs';
@@ -18,7 +21,14 @@ const preferenceSchema = z.object({ text: z.string().trim().max(500), imageIds: 
   .refine(value => !!value.text || value.imageIds.length > 0 || !!value.styleTags?.length);
 const selectedSceneSchema = z.object({ selected: z.enum(SCENE_TAGS).nullable(), custom: z.string().trim().max(100) }).strict();
 const conditionsSchema = z.object({
-  memory: z.array(text(500)).max(100).optional(),
+  selection: selectionSchema.optional(),
+  referenceTones: z.array(z.enum(['黑色','白色','深灰色','灰色','黄色','橙色','青色','绿色','紫色','红色','蓝色'])).min(1).max(6).optional(),
+  walking: z.array(walkingSchema).max(200).optional(),
+  rotation: profileSchema.optional(),
+  memory: z.array(text(560)).max(100).optional(),
+  outfitFeedback: z.array(z.object({
+    garmentIds:z.array(text(100)).min(2).max(4), choice:z.enum(['like','dislike'])
+  }).strict()).max(100).optional(),
   weather: weatherSnapshotSchema.optional(),
   preference: preferenceSchema.optional(),
   scene: z.union([text(100), selectedSceneSchema]).optional(),
@@ -51,31 +61,35 @@ const operationSchema = z.discriminatedUnion('kind', [
 const inputSchema = z.object({
   wardrobe: z.array(garmentSchema).min(1).max(200),
   conditions: conditionsSchema,
-  operation: operationSchema.optional()
+  operation: operationSchema.optional(),
+  seen: z.array(z.array(text(100)).min(2).max(4)).max(1000).optional()
 }).strict();
 
+const MAX_INPUT = 2 * 1024 * 1024;
 const MAX_BODY = 26 * 1024 * 1024;
 const MAX_IMAGE = 4 * 1024 * 1024;
 class InputError extends Error {}
 async function readBody(request: Request): Promise<{ value: unknown; images: Map<string, File> }> {
   const contentType = request.headers.get('content-type') ?? '';
-  if (contentType.startsWith('application/json')) return { value: await request.json(), images: new Map() };
-  if (!contentType.startsWith('multipart/form-data;') || !request.body) throw new InputError('推荐请求格式无效。');
-  if (Number(request.headers.get('content-length') ?? 0) > MAX_BODY) throw new InputError('推荐参考图过大。');
+  const json = /^application\/json(?:;|$)/i.test(contentType);
+  if ((!json && !contentType.startsWith('multipart/form-data;')) || !request.body) throw new InputError('推荐请求格式无效。');
+  const limit = json ? MAX_INPUT : MAX_BODY;
+  if (Number(request.headers.get('content-length') ?? 0) > limit) throw new InputError('推荐请求过大，请减少参考图片或精简条件。');
   const reader = request.body.getReader(), chunks: Uint8Array[] = [];
   let size = 0;
   while (true) {
     const { value, done } = await reader.read();
     if (done) break;
     size += value.byteLength;
-    if (size > MAX_BODY) { await reader.cancel(); throw new InputError('推荐参考图过大。'); }
+    if (size > limit) { await reader.cancel(); throw new InputError('推荐请求过大，请减少参考图片或精简条件。'); }
     chunks.push(value);
   }
   const body = new Uint8Array(size); let offset = 0;
   for (const chunk of chunks) { body.set(chunk, offset); offset += chunk.byteLength; }
+  if (json) return { value: JSON.parse(new TextDecoder().decode(body)), images: new Map() };
   const form = await new Request(request.url, { method: 'POST', headers: { 'content-type': contentType }, body }).formData();
   const input = form.getAll('input');
-  if (input.length !== 1 || typeof input[0] !== 'string' || input[0].length > 256 * 1024) throw new InputError('推荐输入格式无效。');
+  if (input.length !== 1 || typeof input[0] !== 'string' || new TextEncoder().encode(input[0]).byteLength > MAX_INPUT) throw new InputError('推荐输入格式无效。');
   const images = new Map<string, File>();
   for (const [key, value] of form) {
     if (key === 'input') continue;
@@ -85,7 +99,7 @@ async function readBody(request: Request): Promise<{ value: unknown; images: Map
   return { value: JSON.parse(input[0]), images };
 }
 async function validImage(image: File): Promise<boolean> {
-  if (!image.size || image.size > MAX_IMAGE) return false;
+  if (image.size < 12 || image.size > MAX_IMAGE) return false;
   const b = new Uint8Array(await image.slice(0, 12).arrayBuffer());
   return image.type === 'image/jpeg' && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff
     || image.type === 'image/png' && b.slice(0, 8).every((v, i) => v === [137,80,78,71,13,10,26,10][i])
@@ -114,10 +128,18 @@ export async function POST(request: Request) {
     record(code, detail);
     return Response.json({ ok: false, error: { code, message, retryable }, requestId }, { status });
   };
-  if (!aiAvailable()) return fail('AI_UNAVAILABLE', 'AI 服务尚未配置。', 503);
+  const cloud = aiAvailable();
   try {
+    request.signal.throwIfAborted();
+    const expected = request.headers.get('x-wearwise-recommendation-engine');
+    if (expected && expected !== (cloud ? 'cloud' : 'local')) {
+      return fail('ENGINE_CHANGED','推荐服务的处理方式已变化。请刷新并确认本机或云端模式后再生成。',409);
+    }
     stage('input');
     const { value, images } = await readBody(request);
+    if (value && typeof value === 'object' && 'wardrobe' in value && Array.isArray(value.wardrobe)) {
+      checkChoiceLimits(value.wardrobe.length, 'seen' in value && Array.isArray(value.seen) ? value.seen.length : 0);
+    }
     const parsed = inputSchema.safeParse(value);
     if (!parsed.success) return fail('VALIDATION_ERROR', '推荐输入格式无效。', 400);
     const { wardrobe, conditions, operation } = parsed.data;
@@ -130,7 +152,8 @@ export async function POST(request: Request) {
       return fail('VALIDATION_ERROR', '参考图须为不超过 4 MB 的 JPEG、PNG 或 WebP。', 400);
     if (new Set(wardrobe.map(item => item.id)).size !== wardrobe.length || wardrobe.some(item => !isCandidate(item)))
       return fail('VALIDATION_ERROR', '推荐衣橱包含重复、已删除或暂停的衣物。', 400);
-    const allowed = new Set(wardrobe.map(item => item.id));
+    if (conditions.walking && (!walkingRelevant(conditions) || conditions.walking.some(note => !wardrobe.some(g => g.id === note.id && g.category === 'shoes'))))
+      return fail('VALIDATION_ERROR', '步行备注须与本次场景、鞋履一致。', 400);
     if (operation?.kind === 'swap-item' && operation.keptGarments) {
       const keptIds = operation.keptGarments.map(item => item.id);
       const expected = operation.currentGarmentIds.filter(id => id !== operation.targetGarmentId);
@@ -138,8 +161,16 @@ export async function POST(request: Request) {
           keptIds.length !== expected.length || !expected.every(id => keptIds.includes(id))) {
         return fail('VALIDATION_ERROR', '保留位置须与当前搭配一致。', 400);
       }
-      for (const id of keptIds) allowed.add(id);
     }
+    request.signal.throwIfAborted();
+    if (!cloud) {
+      if (referenceImages.length) return fail('LOCAL_COLOR_REQUIRED', '当前为免 Key 推荐，请在设备上取色或移除参考图。', 400);
+      stage('local');
+      const data = recommendLocally(parsed.data);
+      record('OK');
+      return Response.json({ ok: true, data, requestId });
+    }
+    const plan = planChoices(parsed.data);
     stage('knowledge');
     let knowledge: Awaited<ReturnType<typeof readRecommendationKnowledge>>;
     try {
@@ -149,16 +180,19 @@ export async function POST(request: Request) {
     }
 
     // Do not send database metadata or pause history to the model.
-    const modelWardrobe = wardrobe.map(({ id, name, category, color, fit, warmth, material, styleTags, sceneTags, styleOther, sceneOther }) =>
+    const modelWardrobe = plan.eligible.map(({ id, name, category, color, fit, warmth, material, styleTags, sceneTags, styleOther, sceneOther }) =>
       ({ id, name, category, color, fit, warmth, material, styleTags, sceneTags, styleOther, sceneOther }));
     const modelConditions = conditions.preference
-      ? { ...conditions, preference: { text: conditions.preference.text, styleTags: conditions.preference.styleTags ?? [], referenceImageCount: referenceImages.length } }
-      : conditions;
+      ? { ...plan.modelConditions, preference: { text: conditions.preference.text, styleTags: conditions.preference.styleTags ?? [], referenceImageCount: referenceImages.length } }
+      : plan.modelConditions;
     stage('model');
     const result = await recommend({
       wardrobe: modelWardrobe,
       knowledge,
-      conditions: modelConditions,
+      conditions: {
+        ...modelRotation(modelConditions,plan.eligible,conditions.weather?.apparentTemperature),
+        ...(parsed.data.seen?.length && { seen: parsed.data.seen.slice(-30) })
+      },
       operation: operation?.kind === 'swap-item' && operation.keptGarments ? {
         ...operation,
         keptGarments: operation.keptGarments.map(({ id, name, category, color, fit, warmth, material, styleTags, sceneTags }) =>
@@ -168,23 +202,19 @@ export async function POST(request: Request) {
     }, request.signal);
     modelMs = Math.round(performance.now() - phaseStartedAt);
     stage('result');
-    if (result.garmentIds.some(id => !allowed.has(id)) || new Set(result.garmentIds).size !== result.garmentIds.length)
-      return fail('AI_INVALID_RESPONSE', '推荐结果包含无效或重复衣物，请用当前条件重试。', 502, false, 'candidate-ids');
-    if (operation?.kind === 'swap-item') {
-      const kept = operation.currentGarmentIds.filter(id => id !== operation.targetGarmentId);
-      const added = result.garmentIds.filter(id => !kept.includes(id));
-      if (result.garmentIds.length !== operation.currentGarmentIds.length || !kept.every(id => result.garmentIds.includes(id)) ||
-          added.length !== 1 || added[0] === operation.targetGarmentId || wardrobe.find(item => item.id === added[0])?.category !== operation.targetCategory) {
-        return fail('AI_INVALID_RESPONSE', '单件替换修改了保留位置或使用了不可用替代。', 502, false, 'swap-item-positions');
-      }
-    }
+    request.signal.throwIfAborted();
+    plan.validate(result.garmentIds);
     record('OK');
-    return Response.json({ ok: true, data: { ...result, knowledgeVersion: knowledge.version }, requestId });
+    return Response.json({ ok: true, data: { ...addEvidence(result,plan.eligible,plan.modelConditions.rotation,conditions.weather?.apparentTemperature), knowledgeVersion: knowledge.version }, requestId });
   } catch (e) {
     if (request.signal.aborted) return fail('CANCELED', '推荐已取消。', 499, false);
     if (e instanceof AIError) {
       const status = e.code === 'AI_TIMEOUT' ? 504 : e.code === 'AI_UNAVAILABLE' ? 503 : 502;
       return fail(e.code, e.message, status, e.retryable, e.detail);
+    }
+    if (e instanceof ChoiceError) {
+      if (phase === 'result') return fail('AI_INVALID_RESPONSE', e.message, 502, e.code === 'REPEAT_OUTFIT', e.code);
+      return fail(e.code, e.message, 422);
     }
     if (e instanceof InputError) return fail('VALIDATION_ERROR', e.message, 400);
     if (phase === 'input') return fail('VALIDATION_ERROR', '推荐请求无效。', 400);

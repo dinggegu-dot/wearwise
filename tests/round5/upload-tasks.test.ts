@@ -125,3 +125,109 @@ describe('single/bulk task lifecycle', () => {
     expect(queue.snapshot()[0].status).toBe('failed'); expect(queue.snapshot()[0].recognitionError).toContain('超时'); queue.dispose(); vi.useRealTimers();
   });
 });
+
+describe('白底图文识别与手改字段',()=>{
+  it('移除照片只保留手填资料。白底识别看不到原图，迟到的结果不能覆盖用户输入',async()=>{
+    const white = image();
+    const job = gate<RecognitionCandidate>();
+    const queue = new UploadTasks({prepare:async()=>white,save:vi.fn()});
+    const [id] = queue.add([photo()],'top');
+    queue.seed(id,{...blankDraft('top'),name:'原来的领口衬衫'},new Set());
+    await ready(queue);
+    const run=vi.fn(async (_image:Blob,_signal:AbortSignal)=>job.promise);
+    const pending=queue.assist(id,'device',run);
+    expect(run.mock.calls[0]).toEqual([white.blob,expect.any(AbortSignal)]);
+    queue.edit(id,'color','海蓝');
+    job.resolve(candidate('换图的夹克'));
+    await pending;
+    expect(queue.snapshot()[0].draft).toMatchObject({name:'换图的夹克',color:'海蓝',category:'outerwear'});
+    expect(queue.discardPhoto(id)?.draft).toMatchObject({name:'原来的领口衬衫',color:'海蓝',category:'top'});
+    expect(queue.snapshot()).toHaveLength(0);
+    queue.dispose();
+  });
+
+  it('白底重做撤销勾选、清除旧的图文判断并保留人工编辑，不重发云端请求',async()=>{
+    const queue=new UploadTasks({prepare:async()=>image(),save:vi.fn()});
+    const [id]=queue.add([photo()],'top');
+    await ready(queue);
+    const run=vi.fn(async()=>candidate());
+    await queue.assist(id,'byok',run);
+    queue.edit(id,'material','棉');
+    queue.select(id,true);
+    queue.retry(id,false,true);
+    expect(queue.snapshot()[0].selected).toBe(false);
+    await ready(queue);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(queue.snapshot()[0]).toMatchObject({recognized:false,selected:false,manual:true,warnings:[]});
+    expect(queue.snapshot()[0].draft).toMatchObject({name:'',category:'top',material:'棉'});
+    expect(await queue.saveSelected()).toBe(0);
+    queue.dispose();
+  });
+
+  it('多件识别仍然串行。取消排队及替换图片时旧结果都不生效',async()=>{
+    const queue=new UploadTasks({prepare:async()=>image(),save:vi.fn()});
+    const [a,b,c]=queue.add([photo(),photo(),photo()],'top');
+    await ready(queue,3);
+    const first=gate<RecognitionCandidate>();
+    const later=vi.fn(async()=>candidate('仅执行一次'));
+    const one=queue.assist(a,'device',async()=>first.promise);
+    const two=queue.assist(b,'device',later);
+    const three=queue.assist(c,'byok',later);
+    expect(later).not.toHaveBeenCalled();
+    queue.remove(c); await three;
+    queue.replace(a,photo('new.jpg'));
+    first.resolve(candidate('旧图'));
+    await Promise.all([one,two]); await ready(queue,2);
+    expect(later).toHaveBeenCalledTimes(1);
+    expect(queue.snapshot().map(t=>t.draft.name)).toEqual(['','仅执行一次']);
+    queue.dispose();
+  });
+
+  it('模型失败还能手动确认，白底失败不能使用识别或保存',async()=>{
+    const queue=new UploadTasks({prepare:async f=>image(f.name==='bad.jpg'?'fallback':'removed'),save:vi.fn()});
+    const [good,bad]=queue.add([photo(),photo('bad.jpg')],'top');
+    await ready(queue);
+    const fail=vi.fn(async()=>{throw Error('识别失败');});
+    await queue.assist(bad,'byok',fail);
+    await queue.assist(good,'device',fail);
+    expect(fail).toHaveBeenCalledTimes(1);
+    expect(queue.snapshot()[0]).toMatchObject({manual:true,status:'ready',recognitionError:'识别失败'});
+    expect(queue.snapshot()[1]).toMatchObject({status:'failed'});
+    expect(await queue.saveSelected([bad])).toBe(0);
+    queue.dispose();
+  });
+});
+
+it('候选款式只属于当前照片，切换图片不保留旧款，用户手填内容仍在',async()=>{
+  const queue=new UploadTasks({prepare:async()=>image(),save:vi.fn()});
+  const [id]=queue.add([photo()],'top');
+  await ready(queue);
+  queue.edit(id,'description','自己写的');
+  await queue.assist(id,'device',async()=>({...candidate('紫色牛仔夹克'),color:'紫色',
+    suggestions:[{name:'牛仔夹克',warmth:'medium',category:'outerwear'},{name:'夹克',warmth:'medium',category:'outerwear'}]}));
+  expect(queue.snapshot()[0].suggestedName).toBe('牛仔夹克');
+  queue.chooseSuggestion(id,'夹克');
+  expect(queue.snapshot()[0]).toMatchObject({suggestedName:'夹克',draft:{name:'紫色夹克'}});
+  queue.replace(id,photo('new.jpg'));
+  await ready(queue);
+  await queue.assist(id,'device',async()=>({...candidate('小白鞋'),category:'shoes'}));
+  expect(queue.snapshot()[0].draft).toMatchObject({name:'小白鞋',category:'shoes',description:'自己写的'});
+  queue.dispose();
+});
+
+it.each(['before','after','picked','manual'])('本机款式的自动名称跟随手改颜色，用户命名优先 · %s',async when=>{
+  const save=vi.fn(async()=>saved('g'));
+  const queue=new UploadTasks({ prepare:async()=>image(),save });
+  const [id]=queue.add([photo()],'top');
+  await ready(queue);
+  if (when==='before') queue.edit(id,'color','浅蓝色');
+  await queue.assist(id,'device',async()=>({...candidate('紫色牛仔夹克'),color:'紫色',
+    suggestions:[{name:'牛仔夹克',warmth:'medium',category:'outerwear'},{name:'夹克',warmth:'medium',category:'outerwear'}]}));
+  if (when==='picked') queue.chooseSuggestion(id,'夹克');
+  if (when==='manual') queue.edit(id,'name','周末外套');
+  if (when!=='before') queue.edit(id,'color','浅蓝色');
+  const name = when==='picked'?'浅蓝色夹克':when==='manual'?'周末外套':'浅蓝色牛仔夹克';
+  expect(await queue.saveSelected([id])).toBe(1);
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({name,color:'浅蓝色'}),expect.any(Blob),expect.any(String));
+  queue.dispose();
+});

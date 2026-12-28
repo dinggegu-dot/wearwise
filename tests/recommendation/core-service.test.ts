@@ -160,6 +160,23 @@ describe('RecommendationCoreService', () => {
     mockSuccessfulAI();
   });
 
+  it('页面读过的反馈草稿可明确替换，新页面的反馈或条件变化会在请求前被拒绝',async () => {
+    const draft = createDraft();
+    const mocks = createMocks(draft);
+    const feedback = { roundId:'round',resultId:'r',choice:'like' as const,reason:'喜欢',scope:'once' as const,updatedAt:now.toISOString() };
+    mocks.session.newRoundContext.mockResolvedValue({
+      draft, longTerm:[], candidates:garments, guard:{revision:3,previous:{feedback}}
+    });
+    for (const options of [
+      {expectedDraft:draft, expectedRevision:3, expectedFeedback:null},
+      {expectedDraft:draft, expectedRevision:2, expectedFeedback:feedback},
+      {expectedDraft:{...draft,memory:true}, expectedRevision:3, expectedFeedback:feedback},
+    ]) await expect(mocks.service.generateNewRound(options)).rejects.toMatchObject({ code:'SETTINGS_CHANGED' });
+    expect(requestAIRecommendation).not.toHaveBeenCalled();
+    await mocks.service.generateNewRound({expectedDraft:draft,expectedRevision:3,expectedFeedback:feedback});
+    expect(requestAIRecommendation).toHaveBeenCalledTimes(1);
+  });
+
   it('缺少必要衣物图片时不提交新轮，留住已应用条件和单次反馈', async () => {
     const mocks = createMocks();
     mocks.wardrobe.image.mockResolvedValueOnce(undefined);
@@ -229,6 +246,21 @@ describe('RecommendationCoreService', () => {
       : { ...draft, scene: { ...draft.scene, selected: '学习', custom: '图书馆' } });
     await expect(mocks.service.generateNewRound()).rejects.toThrow();
     expect(mocks.session.commitNewRound).not.toHaveBeenCalled();
+  });
+
+  it.each([true,false])('整套评价只在开启记忆且单品仍可用时传递，记忆 %s',async memory => {
+    const snapshots = garments.map(({id,category})=>({id,category}));
+    const garmentIds = garments.map(g=>g.id);
+    const entries = [
+      {group:'feedback',content:'',updatedAt:'2026-12-27',feedback:{choice:'like' as const,outfit:{garmentIds,snapshots}}},
+      {group:'feedback',content:'',updatedAt:'2026-12-28',feedback:{choice:'dislike' as const,outfit:{garmentIds,snapshots}}},
+      {group:'feedback',content:'',updatedAt:'2026-12-28',feedback:{choice:'like' as const,outfit:{garmentIds:['removed',...garmentIds.slice(1)],snapshots}}}
+    ];
+    const mocks = createMocks(createDraft({memory}), entries);
+    await mocks.service.generateNewRound();
+    const {conditions} = vi.mocked(requestAIRecommendation).mock.calls[0][0];
+    expect(conditions.outfitFeedback).toEqual(memory ? [{garmentIds,choice:'dislike'}] : undefined);
+    expect(conditions.memory).toBeUndefined();
   });
 
   it('长期记忆开启时，只发送有效长期偏好', async () => {

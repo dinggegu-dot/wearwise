@@ -2,6 +2,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useMode } from '@/composition/mode-provider';
 import type { SettingsDraft, GarmentSnapshot } from '@/modules/session';
 import { STYLE_TAGS, SCENE_TAGS } from '@/shared/domain/tags';
 
@@ -110,6 +111,7 @@ export function ConditionsPanel({
   onRemoveImage,
   loadImage
 }: ConditionsPanelProps) {
+  const { engine } = useMode();
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState('');
 
@@ -193,7 +195,7 @@ export function ConditionsPanel({
       <section className="condition-section">
         <ConditionSwitch
           label="长期记忆与偏好"
-          description="参考我的长期穿搭偏好和反馈"
+          description="包含相关的走路备注"
           checked={settings.memory}
           onChange={memory => update({ memory })}
         />
@@ -213,7 +215,7 @@ export function ConditionsPanel({
       <section className="condition-section">
         <ConditionSwitch
           label="本次喜好"
-          description="仅影响本轮推荐"
+          description="包含上方文字、风格和参考图"
           checked={settings.preference.enabled}
           onChange={enabled => updatePreference({ enabled })}
         />
@@ -223,19 +225,6 @@ export function ConditionsPanel({
           aria-disabled={!settings.preference.enabled}
           data-disabled={!settings.preference.enabled}
         >
-          <label>
-            本次穿搭要求
-            <textarea
-              value={settings.preference.text}
-              maxLength={500}
-              disabled={!settings.preference.enabled}
-              placeholder="例如：喜欢深色、简约的搭配，希望显得干练一些。"
-              onChange={event =>
-                updatePreference({ text: event.target.value })
-              }
-            />
-          </label>
-
           <div className="condition-subtitle">
             风格偏好
           </div>
@@ -258,9 +247,10 @@ export function ConditionsPanel({
             参考图片（最多 6 张）
           </div>
 
-          {process.env.NEXT_PUBLIC_RUNTIME_TARGET === 'pages' && (
-            <small>仅在本机提取参考图的平均色调。自带 Key 时会发送色调文字，不发送参考原图。</small>
-          )}
+          <small>{engine === 'cloud' ? '生成时会将本次参考原图送到云端模型，单张不超过 4 MB。'
+            : engine === 'unknown' ? '尚未确认服务配置，将只允许本机处理。'
+            : engine === 'byok' ? '云端只接收在本机提取的平均色调，不发送参考原图。'
+            : '仅在本机提取参考图的平均色调，原图留在浏览器。'}</small>
           <div className="condition-references">
             {settings.preference.imageIds.map(id => (
               <ReferencePreview
@@ -299,7 +289,7 @@ export function ConditionsPanel({
       <section className="condition-section">
         <ConditionSwitch
           label="本次场景"
-          description="告诉 AI 这次穿搭的使用场景"
+          description="如上班、学习或约会"
           checked={settings.scene.enabled}
           onChange={enabled => updateScene({ enabled })}
         />

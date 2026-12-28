@@ -11,6 +11,7 @@ import type { DemoRound2Seed, TransactionContext, UnitOfWork, WriteScope } from 
 const metaSchemas = {
   wardrobeRevision:z.number().int().nonnegative().safe(),
   demoSeedVersion:z.number().int().positive().safe(),
+  demoAssetsVersion:z.number().int().positive().safe(),
   activeBatch:z.object({batchId:z.string().min(1),city:z.enum(['深圳','广州','上海','北京','成都','杭州']),style:z.enum(['日常休闲','简约通勤']),weatherFingerprint:z.string().min(1),wardrobeRevision:z.number().int().nonnegative().safe()}).strict()
 };
 function checkMeta(key:string, value?:unknown) {
@@ -49,7 +50,7 @@ export class DexieUnitOfWork implements UnitOfWork {
       outfits:{get:async id=>{check('outfits');return db.outfits.get(id);},findBatch:async id=>{check('outfits');return (await db.outfits.where('batchId').equals(id).toArray()).filter((value):value is OutfitRecord=>value.recordVersion===2).sort((a,b)=>(a.position??0)-(b.position??0)||a.id.localeCompare(b.id));},addMany:async values=>{check('outfits');await db.outfits.bulkAdd(values);},clear:async()=>{clear('outfits');await db.outfits.clear();}},
       feedback:{get:async id=>{check('feedback');return db.feedback.get(id);},put:async value=>{check('feedback');await db.feedback.put(value);},clear:async()=>{clear('feedback');await db.feedback.clear();}},
       meta:{get:async key=>{check('meta');checkMeta(key);const value=await db.meta.get(key);if(value)checkMeta(key,value.value);return value;},put:async value=>{check('meta');checkMeta(value.key,value.value);await db.meta.put(value);},remove:async key=>{check('meta');checkMeta(key);await db.meta.delete(key);},clear:async()=>{clear('meta');await db.meta.clear();}},
-      clearRound2:async()=>{for(const t of imageRefs)clear(t);await Promise.all([db.inspirations.clear(),db.preferences.clear(),db.results.clear(),db.state.clear()]);},
+      clearRound2:async()=>{for(const t of imageRefs)clear(t);await Promise.all([db.inspirations.clear(),db.preferences.clear(),db.results.clear(),db.state.clear(),db.wearEntries.clear()]);},
       seedRound2:async(data: DemoRound2Seed)=>{
         for(const t of imageRefs)clear(t);
         for(const item of data.inspirations ?? []) await db.inspirations.add(inspirationSchema.parse(item));
@@ -66,7 +67,7 @@ export class DexieUnitOfWork implements UnitOfWork {
     const refs = [this.db.inspirations,this.db.outfits,this.db.results,this.db.preferences,this.db.state];
     const tables: Record<WriteScope,Table[]> = {
       wardrobe:[this.db.garments,this.db.media,this.db.meta,...refs], recommendation:[this.db.garments,this.db.outfits,this.db.meta],
-      feedback:[this.db.outfits,this.db.feedback], demo:[this.db.garments,this.db.media,this.db.outfits,this.db.feedback,this.db.meta,...refs]
+      feedback:[this.db.outfits,this.db.feedback], demo:[this.db.wearEntries,this.db.garments,this.db.media,this.db.outfits,this.db.feedback,this.db.meta,...refs]
     };
     return this.db.transaction('rw',[...new Set(tables[scope])],()=>work(this.context(scope)));
   }

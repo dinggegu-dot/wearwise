@@ -35,7 +35,7 @@ function TagChoices({ kind, draft, edit }: { kind: 'style' | 'scene'; draft: War
     <small className="muted">不确定时可不选；“其他”须填写说明，不会创建公共标签。</small></fieldset>;
 }
 export type EditDraft = <K extends keyof WardrobeDraft>(key: K, value: WardrobeDraft[K]) => void;
-export function WardrobeFields({ draft, edit, disabled = false }: { draft: WardrobeDraft; edit: EditDraft; disabled?: boolean }) {
+export function WardrobeFields({ draft, edit, disabled = false, quickAdd = false }: { draft: WardrobeDraft; edit: EditDraft; disabled?: boolean; quickAdd?: boolean }) {
   return <fieldset className="wardrobe-fields" disabled={disabled}>
     <div className="fields-grid"><label className="full-field">名称<input data-initial-focus required maxLength={100} value={draft.name} onChange={event => edit('name', event.target.value)}/></label>
     <label>类别<select value={draft.category} onChange={event => edit('category', event.target.value as WardrobeDraft['category'])} onKeyDown={event => {
@@ -47,6 +47,10 @@ export function WardrobeFields({ draft, edit, disabled = false }: { draft: Wardr
       edit('category', categories[(current + direction + categories.length) % categories.length]);
     }}>{Object.entries(CATEGORY_LABELS).map(([key,label]) => <option key={key} value={key}>{label}</option>)}</select></label>
     <label>颜色<input required maxLength={50} value={draft.color} onChange={event => edit('color', event.target.value)}/></label>
+    {quickAdd && <div className="ww-fast-add full-field">
+      <p>名称、类别、颜色填好就能保存，其余信息可以后补。</p>
+      <button type="submit" className="ww-primary" disabled={disabled}>快速保存</button>
+    </div>}
     <label>版型<input maxLength={50} value={draft.fit ?? ''} onChange={event => edit('fit', event.target.value)}/></label>
     <label>厚薄<select aria-label="厚薄（保暖程度）" value={draft.warmth} onChange={event => edit('warmth', event.target.value as WardrobeDraft['warmth'])}>{Object.entries(WARMTH_LABELS).map(([key,label]) => <option key={key} value={key}>{label}</option>)}</select></label>
     <label className="full-field">材质（可选）<input maxLength={100} value={draft.material ?? ''} onChange={event => edit('material', event.target.value)}/></label></div>

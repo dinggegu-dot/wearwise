@@ -3,13 +3,13 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
-test('静态在线版首访即进入真实12件实拍示例模式，五页与免 Key 首页/抠图/推荐/灵感/偏好全链路可用', async ({ page }) => {
+test('静态在线版首访即进入真实12件实拍示例模式，六页与免 Key 首页/抠图/推荐/灵感/偏好全链路可用', async ({ page }) => {
   const failed: string[] = [];
   page.on('response', response => {
     if (response.status() >= 400) failed.push(`${response.status()} ${response.url()}`);
   });
 
-  // 1. 首访自动进入实拍胶囊衣橱（12 件真实 JPEG，零假 SVG），首页立即呈现今日穿搭并支持单件冻结替换
+  // 1. 首访自动进入四季衣橱（12 件真实 JPEG，零假 SVG），首页立即呈现今日穿搭并支持单件冻结替换
   await page.goto('/wearwise/');
   await expect(page.getByText('示例模式 · 示例数据')).toBeVisible();
   await expect(page.getByRole('button', { name: 'AI 引擎：免 Key 本地引擎' })).toBeVisible();
@@ -45,13 +45,13 @@ test('静态在线版首访即进入真实12件实拍示例模式，五页与免
   await expect(page.getByRole('button', { name: '换掉浅灰色直筒休闲裤' })).toBeVisible();
   await expect(page.getByRole('button', { name: '换掉低帮小白鞋' })).toHaveCount(0);
 
-  // 2. 我的衣橱：确认 12 件实拍白底卡片 + 试玩「床上的燕麦毛衣」原照 → 白底抠图对照 + AI 判断说明 → 保存入库
+  // 2. 我的衣橱：确认 12 件白底卡片 + 试玩「床上的燕麦毛衣」原照 → 白底抠图对照 + AI 判断说明 → 保存入库
   await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '我的衣橱' }).click();
   await expect(page).toHaveURL(/\/wearwise\/wardrobe\/$/);
   await expect(page.locator('.wardrobe-grid article')).toHaveCount(12);
   await page.getByRole('button', { name: '＋ 添加衣物' }).click();
   await page.getByRole('button', { name: /床上的燕麦毛衣/ }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'AI 识别完成' })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: '示例资料已载入' })).toBeVisible();
   await expect(page.getByText('查看 AI 判断说明（3 条）')).toBeVisible();
   await expect(page.getByLabel('名称')).toHaveValue('米色圆领长袖针织毛衣');
   await page.getByRole('button', { name: '确认保存' }).click();

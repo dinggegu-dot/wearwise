@@ -21,6 +21,8 @@ import {
     DexieDemoStore,
     WearWiseDatabase
 } from '@/shared/infrastructure/database';
+import { WardrobeBackup } from '@/shared/infrastructure/wardrobe-backup';
+import { WearLog } from '@/shared/infrastructure/wear-log';
 import {RecommendationCoreService} from '@/modules/recommendation/core-service';
 
 export type Mode = 'demo' | 'real';
@@ -38,6 +40,7 @@ export function createWeatherService(mode: Mode) {
 
 export function createServices(mode: Mode) {
     const db = new WearWiseDatabase(mode === 'demo' ? 'wearwise-demo-v1' : 'wearwise-real-v1');
+    const wearLog = new WearLog(db);
     const media = new DexieMediaRepository(db);
     const wardrobe = new WardrobeService(new DexieWardrobeRepository(db), media);
     const preferences = new PreferenceService(new DexiePreferenceStore(db));
@@ -53,11 +56,15 @@ export function createServices(mode: Mode) {
         inspiration: new InspirationService(new DexieInspirationStore(db), media),
         preferences,
         session,
+        wearLog,
+        backup: new WardrobeBackup(db, mode),
         recommendationCore: new RecommendationCoreService({
             session,
             wardrobe,
             weather,
-            allowExampleWeather: process.env.NEXT_PUBLIC_RUNTIME_TARGET === 'pages' && mode === 'demo'
+            walkingNotes: () => wearLog.notes(),
+            wearProfile: (garments) => wearLog.profile(garments),
+            allowExampleWeather: mode === 'demo'
         }),
         recognition: new RecognitionService(mode === 'demo' || process.env.NEXT_PUBLIC_RUNTIME_TARGET === 'pages' ? new UnavailableRecognitionProvider() : new HttpRecognitionProvider()),
         demo: new DemoService(new DexieDemoStore(db)),

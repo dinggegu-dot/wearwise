@@ -1,5 +1,6 @@
+import { hasSelection, type HomeDraft } from '@/modules/recommendation/choices';
 import type { Weather, City } from '@/modules/weather';
-import type { Garment, WardrobeService } from '@/modules/wardrobe';
+import type { Garment, Media, WardrobeService } from '@/modules/wardrobe';
 import type { Preference, PreferenceService } from '@/modules/preferences';
 import { beijingDate } from '@/shared/domain/beijing-date';
 import type { z } from 'zod';
@@ -18,27 +19,58 @@ export interface ResultDraft {
   knowledgeVersion?: string;
 }
 export interface FeedbackInput {
+  expectedDraft?: FeedbackDraft | null;
   expectedRoundId: string; resultId: string; choice: 'like' | 'dislike'; reason: string; scope: 'once' | 'permanent'; requestId?: string;
 }
 export interface RoundView {
   round?: RoundState; current?: OutfitResult; results: OutfitResult[]; feedbackDraft?: FeedbackDraft;
 }
 
+/**
+ * 只比较真正影响推荐的设置。
+ * 不比较 updatedAt，避免草稿时间变化造成误判。
+ */
+export function sameConditions(a: SettingsDraft, b: SettingsDraft): boolean {
+  return (
+    JSON.stringify(a.selection) === JSON.stringify(b.selection) &&
+    a.memory === b.memory &&
+    a.weather === b.weather &&
+    a.preference.enabled === b.preference.enabled &&
+    a.preference.text === b.preference.text &&
+    JSON.stringify(a.preference.imageIds) ===
+      JSON.stringify(b.preference.imageIds) &&
+    a.scene.enabled === b.scene.enabled &&
+    a.scene.selected === b.scene.selected &&
+    a.scene.custom === b.scene.custom &&
+    JSON.stringify(a.preference.styleTags) === JSON.stringify(b.preference.styleTags)
+  );
+}
+
 /** 推荐过程状态的持久化端口。每个写方法都是一次原子事务：失败时旧状态完整保留。 */
+export interface WriteGuard {
+  wearVersion?:string;
+  versions: [string, number][];
+  revision?: number;
+  previous?: { roundId: string | null; draft: SettingsDraft | null; feedback: FeedbackDraft | null };
+}
+function guardFor(candidates: Garment[], revision?: number): WriteGuard {
+  return { versions: candidates.map(g => [g.id, g.revision]), revision };
+}
 export interface SessionStore {
+  getWearVersion?():Promise<string>;
   getCity(): Promise<City | undefined>;
   setCity(city: City): Promise<void>;
   getSettingsDraft(): Promise<SettingsDraft | undefined>;
-  saveSettingsDraft(draft: SettingsDraft): Promise<void>;
+  saveSettingsDraft(draft: SettingsDraft, expected?: SettingsDraft, reference?: Media): Promise<void>;
   addReferenceImage(blob: Blob): Promise<string>;
   readRound(): Promise<RoundView>;
-  commitNewRound(input: { roundId: string; applied: AppliedConditions; result: OutfitResult }, now: Date): Promise<RoundState>;
-  commitAdjustment(input: { expectedRoundId: string; kind: AdjustmentKind; targetGarmentId?: string; result: OutfitResult }, now: Date): Promise<RoundState>;
+  commitNewRound(input: { guard?: WriteGuard; roundId: string; applied: AppliedConditions; result: OutfitResult }, now: Date): Promise<RoundState>;
+  commitAdjustment(input: { guard?: WriteGuard; expectedRoundId: string; kind: AdjustmentKind; targetGarmentId?: string; result: OutfitResult }, now: Date): Promise<RoundState>;
   saveFeedback(input: FeedbackInput & { feedbackId: string; preference?: Preference }): Promise<RoundState>;
-  saveFeedbackDraft(draft: FeedbackDraft): Promise<void>;
-  clearFeedbackDraft(): Promise<void>;
-  readHome(): Promise<{ home?: HomeState; current?: OutfitResult }>;
-  commitHome(input: { kind: 'generate' | AdjustmentKind; expectedResultId?: string | null; targetGarmentId?: string; result: OutfitResult }, now: Date): Promise<HomeState>;
+  saveFeedbackDraft(draft: FeedbackDraft, expected?: FeedbackDraft | null): Promise<void>;
+  clearFeedbackDraft(expected?: FeedbackDraft | null): Promise<void>;
+  readHome(): Promise<{ home?: HomeState; current?: OutfitResult; results?: OutfitResult[] }>;
+  commitHome(input: { guard?: WriteGuard; applied?: HomeDraft; kind: 'generate' | AdjustmentKind; expectedResultId?: string | null; targetGarmentId?: string; result: OutfitResult }, now: Date): Promise<HomeState>;
   getResult(id: string): Promise<OutfitResult | undefined>;
   /** 存储层在事务内读取当前衣物生成快照。 */
   snapshotGarments(ids: string[]): Promise<Garment[]>;
@@ -68,6 +100,7 @@ export function applyDraft(draft: SettingsDraft, weather: WeatherSnapshot | null
   const text = draft.preference.text.trim(), custom = draft.scene.custom.trim();
   const styleTags = [...new Set(draft.preference.styleTags)];
   return {
+    ...(hasSelection(draft.selection) ? { selection: draft.selection } : {}),
     memory: draft.memory,
     weather: draft.weather ? weather : null,
     preference: draft.preference.enabled && (text || draft.preference.imageIds.length || styleTags.length) ? { text, imageIds: [...draft.preference.imageIds], styleTags } : null,
@@ -134,7 +167,9 @@ export class SessionService {
   async getSettingsDraft() { return (await this.store.getSettingsDraft()) ?? defaultSettingsDraft(); }
   /** 修改草稿不生成、不清除本轮数据。 */
   /** 本次喜好未传 styleTags 时按空处理。 */
-  async saveSettingsDraft(draft: Omit<z.input<typeof settingsDraftSchema>, 'updatedAt'>) { return this.store.saveSettingsDraft(settingsDraftSchema.parse({ ...draft, updatedAt: new Date().toISOString() })); }
+  async saveSettingsDraft(draft: Omit<z.input<typeof settingsDraftSchema>, 'updatedAt'>, expected?: SettingsDraft, reference?: Media) {
+    return this.store.saveSettingsDraft(settingsDraftSchema.parse({ ...draft, updatedAt: new Date().toISOString() }), expected, reference);
+  }
   /** 本次喜好参考图：只作为本轮条件或草稿，不进入灵感库。 */
   addReferenceImage(blob: Blob) { return this.store.addReferenceImage(blob); }
 
@@ -144,17 +179,17 @@ export class SessionService {
    * 点击“生成穿搭”且结果已通过校验后调用：一次性替换已应用条件、当前结果和轮次标识，并清理旧轮临时数据。
    * 任一环节失败都抛错，旧结果、已应用条件和有效反馈保持不变。
    */
-  async commitNewRound(input: { weather: WeatherSnapshot | null; result: ResultDraft; memoryUsed?: boolean }, now = new Date()) {
-    const draft = await this.getSettingsDraft();
+  async commitNewRound(input: { guard?: WriteGuard; weather: WeatherSnapshot | null; result: ResultDraft; memoryUsed?: boolean }, now = new Date()) {
+    const draft = input.guard?.previous ? input.guard.previous.draft ?? defaultSettingsDraft(now) : await this.getSettingsDraft();
     const applied = applyDraft(draft, input.weather, now);
     const roundId = crypto.randomUUID();
     const memory = input.memoryUsed ?? applied.memory;
     const basis = { label: basisLabel({ weather: applied.weather, scene: sceneText(applied.scene), preference: !!applied.preference, memory }), memory, weather: applied.weather, preference: !!applied.preference, scene: sceneText(applied.scene), ...(input.result.knowledgeVersion ? { knowledgeVersion: input.result.knowledgeVersion } : {}) };
     const result = buildResult('recommendations', roundId, await this.store.snapshotGarments(input.result.garmentIds), input.result, basis, now);
-    return this.store.commitNewRound({ roundId, applied, result }, now);
+    return this.store.commitNewRound({ guard: input.guard, roundId, applied, result }, now);
   }
   /** 换一套 / 换掉这件 / 根据反馈换一套：沿用本轮已应用条件，不开新轮、不清反馈。 */
-  async commitAdjustment(input: { expectedRoundId: string; kind: AdjustmentKind; targetGarmentId?: string; result: ResultDraft }, now = new Date()) {
+  async commitAdjustment(input: { guard?: WriteGuard; expectedRoundId: string; kind: AdjustmentKind; targetGarmentId?: string; result: ResultDraft }, now = new Date()) {
     const { round } = await this.store.readRound();
     if (!round || round.roundId !== input.expectedRoundId) throw new Error('本轮已变化，请刷新后重试。');
     const a = round.applied;
@@ -165,22 +200,32 @@ export class SessionService {
       if (!current) throw new Error('当前搭配不存在，请重新生成。');
       result = retainPositions(result, current, input.targetGarmentId);
     }
-    return this.store.commitAdjustment({ expectedRoundId: input.expectedRoundId, kind: input.kind, targetGarmentId: input.targetGarmentId, result }, now);
+    return this.store.commitAdjustment({ guard: input.guard, expectedRoundId: input.expectedRoundId, kind: input.kind, targetGarmentId: input.targetGarmentId, result }, now);
   }
   /** 连续调整时可读取的全部输入：本轮已应用条件、本轮有效反馈（按提交顺序）、开启记忆时的最新有效长期记录、当前候选衣物。 */
   async adjustmentContext(now = new Date()) {
-    const { round, current } = await this.store.readRound();
+    const { round, current, results } = await this.store.readRound();
     if (!round) return undefined;
+    const candidates = await this.wardrobe.candidates(now);
     return {
+      guard: { ...guardFor(candidates, round.revision),
+        ...(round.applied.memory && this.store.getWearVersion && {wearVersion:await this.store.getWearVersion()}) },
+      seen: results.map(result => result.garmentIds),
       applied: round.applied, current, feedback: [...round.feedback].sort((a, b) => a.order - b.order),
       longTerm: round.applied.memory ? await this.preferences.listActive() : [],
-      candidates: await this.wardrobe.candidates(now)
+      candidates
     };
   }
   /** 新一轮生成可读取的输入：最新草稿、开启记忆时的长期记录、当前候选衣物；不继承旧轮临时反馈。 */
   async newRoundContext(now = new Date()) {
-    const draft = await this.getSettingsDraft();
-    return { draft, longTerm: draft.memory ? await this.preferences.listActive() : [], candidates: await this.wardrobe.candidates(now) };
+    const [stored, view, candidates] = await Promise.all([
+      this.store.getSettingsDraft(), this.store.readRound(), this.wardrobe.candidates(now)
+    ]);
+    const draft = stored ?? defaultSettingsDraft(now);
+    const guard = guardFor(candidates, view.round?.revision ?? 0);
+    if (draft.memory && this.store.getWearVersion) guard.wearVersion = await this.store.getWearVersion();
+    guard.previous = { roundId: view.round?.roundId ?? null, draft: stored ?? null, feedback: view.feedbackDraft ?? null };
+    return { guard, draft, longTerm: draft.memory ? await this.preferences.listActive() : [], candidates };
   }
 
   // —— 反馈 ——
@@ -198,8 +243,12 @@ export class SessionService {
     }
     return this.store.saveFeedback({ ...input, reason: input.reason.trim(), feedbackId, preference });
   }
-  saveFeedbackDraft(draft: Omit<FeedbackDraft, 'updatedAt'>) { return this.store.saveFeedbackDraft({ ...draft, updatedAt: new Date().toISOString() }); }
-  clearFeedbackDraft() { return this.store.clearFeedbackDraft(); }
+  async saveFeedbackDraft(draft: Omit<FeedbackDraft, 'updatedAt'>, expected?: FeedbackDraft | null) {
+    const next = { ...draft, updatedAt:new Date().toISOString() };
+    await this.store.saveFeedbackDraft(next, expected);
+    return next;
+  }
+  clearFeedbackDraft(expected?: FeedbackDraft | null) { return this.store.clearFeedbackDraft(expected); }
 
   // —— 首页今日穿搭（与推荐页独立）——
   readHome() { return this.store.readHome(); }
@@ -216,27 +265,30 @@ export class SessionService {
    * 场景、天气开关或单次反馈。
    */
   async homeContext(now = new Date()) {
-    const { home, current } = await this.store.readHome();
-
+    const { home, current, results } = await this.store.readHome();
+    const candidates = await this.wardrobe.candidates(now);
     return {
-      home,
-      current,
+      home, current,
+      guard: { ...guardFor(candidates, home?.revision ?? 0),
+        ...(this.store.getWearVersion && {wearVersion:await this.store.getWearVersion()}) },
+      seen: results?.map(result => result.garmentIds) ?? [],
       longTerm: await this.preferences.listActive(),
-      candidates: await this.wardrobe.candidates(now)
+      candidates
     };
   }
 
   /** 首页固定使用长期记忆与当前城市当天天气，不读推荐页开关、喜好、场景或单次反馈。 */
-  async commitHome(input: { kind: 'generate' | AdjustmentKind; weather: WeatherSnapshot; expectedResultId?: string | null; targetGarmentId?: string; result: ResultDraft }, now = new Date()) {
+  async commitHome(input: { guard?: WriteGuard; applied?: HomeDraft; kind: 'generate' | AdjustmentKind; weather: WeatherSnapshot; expectedResultId?: string | null; targetGarmentId?: string; result: ResultDraft }, now = new Date()) {
     if (input.weather.date !== beijingDate(now)) throw new Error('天气不是今天的数据，请重新获取。');
-    const basis = { label: basisLabel({ weather: input.weather, scene: null, preference: false, memory: true }), memory: true, weather: input.weather, preference: false, scene: null, ...(input.result.knowledgeVersion ? { knowledgeVersion: input.result.knowledgeVersion } : {}) };
+    const preference = Boolean(input.applied?.text.trim());
+    const basis = { label: basisLabel({ weather: input.weather, scene: null, preference, memory: true }), memory: true, weather: input.weather, preference, scene: null, ...(input.result.knowledgeVersion ? { knowledgeVersion: input.result.knowledgeVersion } : {}) };
     let result = buildResult('home', null, await this.store.snapshotGarments(input.result.garmentIds), input.result, basis, now);
     if (input.kind === 'swap-item' && input.targetGarmentId) {
       const { current } = await this.store.readHome();
       if (!current) throw new Error('当前搭配不存在，请重新生成。');
       result = retainPositions(result, current, input.targetGarmentId);
     }
-    return this.store.commitHome({ kind: input.kind, expectedResultId: input.expectedResultId, targetGarmentId: input.targetGarmentId, result }, now);
+    return this.store.commitHome({ guard: input.guard, applied: input.applied, kind: input.kind, expectedResultId: input.expectedResultId, targetGarmentId: input.targetGarmentId, result }, now);
   }
 
   /** 旧搭配中已删除或已暂停的衣物（用于“存在已删除衣物 / 存在已暂停搭配衣物”提示）。 */

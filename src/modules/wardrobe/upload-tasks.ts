@@ -1,5 +1,6 @@
 import type { Category, Garment, WardrobeService } from '.';
 import type { RecognitionCandidate } from '@/modules/recognition';
+import type { AssistedCandidate, LocalSuggestion } from '@/modules/recognition/local-clip';
 import type { ImageCrop, PreparedImage } from '@/modules/media/browser-image-processor';
 import { blankDraft, checkedDraft, type WardrobeDraft } from './draft';
 import { readTags } from './tag-adapter';
@@ -12,15 +13,24 @@ export interface UploadTask {
   preparing: boolean; recognizing: boolean; recognized: boolean;
   imageError?: string; recognitionError?: string; saveError?: string; warnings: string[];
   saved?: Garment;
+  source?:'sample'|'device'|'byok'|'server';
+  suggestions?:LocalSuggestion[];
+  suggestedName?:string;
 }
 interface Ports {
   requireTarget?: boolean;
+  sample?:(file:File)=>boolean;
   prepare(file: File, signal: AbortSignal, validated?: (image: PreparedImage) => void, crop?: ImageCrop): Promise<PreparedImage>;
   recognize?: (image: Blob, signal: AbortSignal, file?: File) => Promise<RecognitionCandidate>;
   canRecognize?: (file: File) => boolean;
   save(draft: WardrobeDraft, white: Blob, requestId: string): ReturnType<WardrobeService['add']>;
 }
-type Runtime = { abort: AbortController; touched: Set<keyof WardrobeDraft>; initialDraft: WardrobeDraft; whiteOnly?: boolean; recognitionOnly?: boolean };
+type AssistedRun = (image:Blob,signal:AbortSignal)=>Promise<AssistedCandidate>;
+type PendingRun = { source:'device'|'byok'; run:AssistedRun; finish:()=>void };
+type Runtime = { pending?: PendingRun; abort: AbortController; touched: Set<keyof WardrobeDraft>; initialDraft: WardrobeDraft; whiteOnly?: boolean; recognitionOnly?: boolean };
+function styledName(color:string,style:string) {
+  return (color.trim()==='不确定'?'':color.trim())+style;
+}
 const message = (error: unknown) => error instanceof Error ? error.message : '处理失败，请重试。';
 
 /** Memory-only queue shared by single and bulk editors. One image/model task at a time.
@@ -55,7 +65,27 @@ export class UploadTasks {
   }
   edit<K extends keyof WardrobeDraft>(id: string, key: K, value: WardrobeDraft[K]) {
     const task = this.find(id); if (!task || task.status === 'saving' || task.status === 'saved') return;
-    this.runtime.get(id)?.touched.add(key); task.draft = { ...task.draft, [key]: value }; task.saveError = undefined; this.emit();
+    if (key==='name' || key==='category' || key==='warmth') task.suggestedName=undefined;
+    const runtime=this.runtime.get(id)!;
+    // 只有当前款式的自动名称随颜色联动。用户已手填的名称（包括清空）始终优先。
+    const automatic = key==='color' && !runtime.touched.has('name')
+      ? task.suggestions?.find(option=>styledName(task.draft.color,option.name)===task.draft.name) : undefined;
+    runtime.touched.add(key);
+    task.draft = { ...task.draft, [key]: value };
+    if (automatic) task.draft.name=styledName(task.draft.color,automatic.name);
+    task.saveError = undefined; this.emit();
+  }
+  chooseSuggestion(id:string, name:string) {
+    const task = this.find(id);
+    const option = task?.suggestions?.find(item=>item.name===name);
+    if (!task || task.status!=='ready' || !option) return;
+    // 款式选择只属于当前照片。换图时不把模型候选当作手填字段带过去。
+    task.draft={...task.draft,name:styledName(task.draft.color,name),category:option.category,warmth:option.warmth};
+    const touched=this.runtime.get(id)!.touched;
+    touched.delete('name'); touched.delete('category'); touched.delete('warmth');
+    task.suggestedName=name;
+    task.selected=false;
+    this.emit();
   }
   seed(id: string, draft: WardrobeDraft, touched: Set<keyof WardrobeDraft>) {
     const task = this.find(id); if (!task) return;
@@ -92,6 +122,17 @@ export class UploadTasks {
     if (!task.file) { task.imageError = '请更换有效图片后重试。'; this.emit(); return; }
     const runtime = this.runtime.get(id)!;
     runtime.recognitionOnly = !!(recognitionOnly && task.recognitionImage && this.ports.recognize);
+    task.selected = false;
+    if (!runtime.recognitionOnly && (task.source==='device' || task.source==='byok')) {
+      // 这些判断针对的是之前生成的白底图。重新抠图后只保留用户亲自确认过的字段。
+      task.draft = this.withoutInferred(task);
+      task.recognized=false;
+      task.manual=true;
+      task.source=undefined;
+      task.suggestions=undefined; task.suggestedName=undefined;
+      task.recognitionError=undefined;
+      task.warnings=[];
+    }
     runtime.whiteOnly = whiteOnly;
     task.status = 'queued'; task.saveError = undefined; this.emit(); void this.pump();
   }
@@ -103,9 +144,8 @@ export class UploadTasks {
     task.manual = !(Boolean(this.ports.recognize) && (this.ports.canRecognize ? this.ports.canRecognize(file) : true));
     this.resetProcessing(task);
   }
-  private resetProcessing(task: UploadTask) {
+  private withoutInferred(task: UploadTask) {
     const runtime = this.runtime.get(task.id)!;
-    runtime.abort.abort(); runtime.whiteOnly = false; runtime.recognitionOnly = false; task.sequence++;
     // Keep user edits and clear values inferred from the previous target.
     const next = { ...runtime.initialDraft };
     for (const key of runtime.touched) Object.assign(next, { [key]: task.draft[key] });
@@ -115,7 +155,24 @@ export class UploadTasks {
         next[`${kind}Other`] = task.draft[`${kind}Other`];
       }
     }
-    task.draft = next;
+    return next;
+  }
+  /** 撤销换图时恢复原有资料，同时保留用户在识别期间明确改过的字段。 */
+  discardPhoto(id:string) {
+    const task = this.find(id);
+    if (!task || task.status==='saving' || task.status==='saved') return;
+    const draft = this.withoutInferred(task);
+    const touched = new Set(this.runtime.get(id)!.touched);
+    this.remove(id);
+    return {draft,touched};
+  }
+  private resetProcessing(task: UploadTask) {
+    const runtime = this.runtime.get(task.id)!;
+    runtime.pending?.finish(); runtime.pending=undefined;
+    runtime.abort.abort(); runtime.whiteOnly = false; runtime.recognitionOnly = false; task.sequence++;
+    task.draft = this.withoutInferred(task);
+    task.source=undefined;
+    task.suggestions=undefined; task.suggestedName=undefined;
     task.crop = undefined; task.white = undefined; task.recognitionImage = undefined;
     task.recognized = false; task.preparing = false; task.recognizing = false; task.imageError = undefined; task.recognitionError = undefined; task.saveError = undefined; task.warnings = [];
     task.status = this.ports.requireTarget ? 'awaiting-target' : 'queued';
@@ -123,24 +180,46 @@ export class UploadTasks {
   }
   remove(id: string) {
     const task = this.find(id); if (!task || task.status === 'saving') return;
+    this.runtime.get(id)?.pending?.finish();
     this.runtime.get(id)?.abort.abort(); this.runtime.delete(id);
     task.sequence++; task.file = undefined; task.recognitionImage = undefined; task.white = undefined;
     this.tasks = this.tasks.filter(task => task.id !== id); this.emit();
   }
-  private async recognize(task: UploadTask, image: PreparedImage, seq: number, runtime: Runtime) {
-    if (!this.ports.recognize) return;
+  async assist(id:string,source:'device'|'byok',run:(image:Blob,signal:AbortSignal)=>Promise<AssistedCandidate>) {
+    const task=this.find(id);
+    if(this.closed || task?.white?.backgroundRemoval!=='removed' || task.imageError || !['ready','failed'].includes(task.status)) return;
+    const runtime=this.runtime.get(id)!;
+    // 与批量白底共用一个串行队列，避免平行加载多份模型或同时发出多个付费请求。
+    task.status='queued';
+    task.selected=false;
+    task.manual=true;
+    task.saveError=undefined;
+    return new Promise<void>(finish=>{
+      runtime.pending={source,run,finish};
+      this.emit();
+      void this.pump();
+    });
+  }
+  private async recognize(task: UploadTask,image: PreparedImage,seq:number,runtime:Runtime,
+    assist?:(image:Blob,signal:AbortSignal)=>Promise<AssistedCandidate>, source?:UploadTask['source']) {
+    const run = assist ?? this.ports.recognize;
+    if (!run) return;
+    task.source = source ?? (task.file && this.ports.sample?.(task.file) ? 'sample' : 'server');
+    task.suggestions=undefined; task.suggestedName=undefined;
+    task.warnings=[];
     const abort = runtime.abort;
     task.recognizing = true; task.recognized = false; task.recognitionError = undefined; this.emit();
     const deadline = new AbortController();
     const timer = setTimeout(() => deadline.abort(), 95_000);
     try {
       const signal = AbortSignal.any([abort.signal, deadline.signal]);
-      const candidate = await Promise.race([
-        this.ports.recognize(image.blob, signal, task.file),
+      const candidate:AssistedCandidate = await Promise.race([
+        assist ? assist(image.blob, signal) : run(image.blob, signal, task.file),
         new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(new Error('AI 识别超时或已取消，请重试或手动填写。')), { once: true })),
       ]);
       if (!this.valid(task, seq, abort)) return;
-      const { candidateId: _id, warnings, ...fields } = candidate;
+      const { candidateId: _id, warnings, suggestions, ...fields } = candidate;
+      task.suggestions=suggestions;
       const normalized = readTags(fields);
       const proposed: Partial<WardrobeDraft> = { ...fields, styleTags: normalized.styleTags, styleOther: normalized.styleOther };
       // Legacy candidates without scene fields must not erase a saved/manual
@@ -148,6 +227,8 @@ export class UploadTasks {
       if ('sceneTags' in fields || 'sceneOther' in fields) Object.assign(proposed, { sceneTags: normalized.sceneTags, sceneOther: normalized.sceneOther });
       const next = { ...task.draft };
       for (const key of Object.keys(proposed) as (keyof WardrobeDraft)[]) {
+        // 本机模型只判断大类、名称、颜色和厚薄，不清空已有材质、标签及描述。
+        if (source==='device' && !['name','category','color','warmth'].includes(key)) continue;
         // Check touched fields at application time, including user deletions during a retry.
         if (!runtime.touched.has(key)) Object.assign(next, { [key]: proposed[key] });
       }
@@ -155,7 +236,13 @@ export class UploadTasks {
       for (const kind of ['style','scene'] as const) if (runtime.touched.has(`${kind}Tags`) || runtime.touched.has(`${kind}Other`)) {
         next[`${kind}Tags`] = task.draft[`${kind}Tags`]; next[`${kind}Other`] = task.draft[`${kind}Other`];
       }
+      if (source==='device' && suggestions?.[0] && !runtime.touched.has('name')) {
+        next.name=styledName(next.color,suggestions[0].name);
+      }
       task.draft = next; task.warnings = warnings; task.recognized = true;
+      if (suggestions && !runtime.touched.has('name') && !runtime.touched.has('category') && !runtime.touched.has('warmth')) {
+        task.suggestedName=suggestions[0]?.name;
+      }
     } catch (error) { if (this.valid(task, seq, abort)) task.recognitionError = message(error); }
     finally { clearTimeout(timer); if (this.valid(task, seq, abort)) { task.recognizing = false; this.emit(); } }
   }
@@ -166,6 +253,17 @@ export class UploadTasks {
       for (let task = this.tasks.find(t => t.status === 'queued'); task && !this.closed; task = this.tasks.find(t => t.status === 'queued')) {
         const runtime = this.runtime.get(task.id)!; runtime.abort.abort(); runtime.abort = new AbortController();
         const abort = runtime.abort, seq = ++task.sequence;
+        const pending = runtime.pending;
+        runtime.pending=undefined;
+        if (pending && task.white) {
+          task.status='processing';
+          try {
+            await this.recognize(task,task.white,seq,runtime,pending.run,pending.source);
+            if (this.valid(task,seq,abort)) { this.settle(task); this.emit(); }
+          } finally { pending.finish(); }
+          continue;
+        }
+        pending?.finish();
         const recognitionOnly = runtime.recognitionOnly && task.recognitionImage;
         runtime.recognitionOnly = false;
         const needsRecognition = !runtime.whiteOnly && !task.manual && !task.recognized;
@@ -222,7 +320,7 @@ export class UploadTasks {
   }
   dispose() {
     this.closed = true;
-    this.runtime.forEach(r => r.abort.abort()); this.runtime.clear();
+    this.runtime.forEach(r => { r.pending?.finish(); r.abort.abort(); }); this.runtime.clear();
     for (const task of this.tasks) { task.sequence++; task.file = undefined; task.white = undefined; task.recognitionImage = undefined; }
     this.tasks = []; this.listeners.clear();
   }

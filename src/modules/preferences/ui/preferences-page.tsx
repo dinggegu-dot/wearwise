@@ -3,6 +3,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Eye, Heart, Layers, PenLine, Plus, Sparkles, ThumbsDown, ThumbsUp, Trash2, X } from 'lucide-react';
 import { createServices } from '@/composition';
 import { useMode } from '@/composition/mode-provider';
+import { WearJournal } from '@/modules/wear-log/ui';
+import { LocalBackup } from './local-backup';
+import type { Garment } from '@/modules/wardrobe';
 import type { Preference, PreferenceGroup } from '@/modules/preferences';
 import type { GarmentSnapshot } from '@/modules/session/schema';
 
@@ -49,6 +52,8 @@ export function PreferencesPage() {
   const { mode } = useMode();
   const services = useMemo(() => createServices(mode), [mode]);
   const image = useCallback((id: string) => services.wardrobe.image(id), [services]);
+  const [garments,setGarments] = useState<Garment[]>([]);
+  const [reload,setReload] = useState(0);
   const [items, setItems] = useState<Preference[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [pageError, setPageError] = useState('');
@@ -61,8 +66,8 @@ export function PreferencesPage() {
   const active = useRef(false), busy = useRef(false);
 
   const refresh = useCallback(async () => {
-    const list = await services.preferences.listActive();
-    if (active.current) { setItems(list); setLoaded(true); }
+    const [list,clothes] = await Promise.all([services.preferences.listActive(), services.wardrobe.candidates()]);
+    if (active.current) { setGarments(clothes); setItems(list); setLoaded(true); }
   }, [services]);
   useEffect(() => {
     active.current = true;
@@ -119,10 +124,11 @@ export function PreferencesPage() {
 
   return <div className="prefs-page">
     <div className="page-heading prefs-heading">
-      <div><span className="section-kicker">YOUR PREFERENCES</span><h1>我的偏好<span className="heading-dot">.</span></h1><p>你可以决定，我该记住什么</p></div>
-      <p className="prefs-note">推荐页是否采用长期记录，由本轮“考虑过往记忆与偏好”开关控制。<br />本轮刚提交的反馈继续用于当前调整；首页今日穿搭固定考虑长期偏好。</p>
+      <div><span className="section-kicker">YOUR PREFERENCES</span><h1>我的偏好<span className="heading-dot">.</span></h1><p>决定哪些偏好影响下一次搭配。</p></div>
+      <p className="prefs-note">在推荐页用「长期记忆与偏好」控制是否参考这些记录。首页始终参考长期偏好。</p>
       <button className="primary-link prefs-add" disabled={isBusy} onClick={openAdd}><Plus size={18} /> 添加偏好</button>
     </div>
+    <div className="ww-pref-links"><a href="#wear-journal">穿着记录</a><a href="#local-backup">本机数据与备份</a></div>
     {pageError && <p role="alert" className="wardrobe-error">{pageError}</p>}
 
     <section className="prefs-card" aria-labelledby="prefs-explicit">
@@ -139,6 +145,7 @@ export function PreferencesPage() {
 
     <section className="prefs-card" aria-labelledby="prefs-feedback">
       <h2 id="prefs-feedback">永久反馈</h2>
+      <p className="ww-caption">喜欢或不喜欢只影响这一整套的排序。没有写理由时，单品仍可自由搭配。</p>
       {loaded && !groups.feedback.length && <p className="prefs-empty">暂无永久反馈。在穿搭推荐中评价搭配并选择“永久适用”后会保存在这里。</p>}
       <ul>{groups.feedback.map(item => {
         const fb = item.feedback!;
@@ -159,6 +166,12 @@ export function PreferencesPage() {
         </li>;
       })}</ul>
     </section>
+
+    <WearJournal key={reload} services={services} items={garments}/>
+    <LocalBackup services={services} onRestored={() => {
+      setReload(v => v+1);
+      void refresh().catch(() => setPageError('备份已恢复，请刷新后查看。'));
+    }}/>
 
     {dialog && dialog.kind !== 'view' && <div className="inspiration-backdrop" onKeyDown={event => { if (event.key === 'Escape') close(); }}>
       <section className="inspiration-dialog prefs-dialog" role="dialog" aria-modal="true" aria-label={dialog.kind === 'add' ? '添加偏好' : '编辑偏好'}>

@@ -13,7 +13,7 @@ test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('wearwise-mode', 'real'));
   // Paid AI is always unavailable unless a test explicitly supplies a mock response.
   // Node photo flow uses a simulated online image result; failures must never be saved.
-  await page.route('**/api/capabilities', route => route.fulfill({ json: { recognition: { available: false } } }));
+  await page.route('**/api/capabilities', route => route.fulfill({ json: { background: { available: true }, recognition: { available: false } } }));
 });
 
 test('真实衣橱：取消、添加、刷新、编辑、筛选、暂停与恢复、删除', async ({ page }) => {
@@ -63,7 +63,9 @@ test('照片在确认前不入库，保存后刷新仍可读取', async ({ page 
   await page.getByRole('button', { name: '＋ 添加衣物' }).click();
   await page.getByLabel('衣物照片（可选）').setInputFiles(file); await confirmSingleTarget(page);
   await expect(page.getByAltText('照片预览')).toBeVisible({timeout:90000});
-  await expect(page.getByRole('alert').filter({hasText:'图片识别暂未配置'})).toBeVisible();
+  await expect(page.getByText('当前使用手动确认资料，未完成真实 AI 识别。')).toBeVisible();
+  await expect(page.getByText(/云端白底，手动确认资料/)).toBeVisible();
+  await expect(page.getByRole('alert').filter({hasText:'图片识别暂未配置'})).toHaveCount(0);
   await page.getByRole('button', { name: '取消', exact: true }).click();
   await expect(page.locator('article')).toHaveCount(0);
   await page.getByRole('button', { name: '＋ 添加衣物' }).click();
@@ -214,7 +216,7 @@ test('衣橱写入故障时保留草稿，无孤立图且可重试',async({page}
 });
 
 test('模拟识别候选可修改材质并确认后保存',async({page})=>{
-  await page.route('**/api/capabilities',route=>route.fulfill({status:200,json:{recognition:{available:true}}}));
+  await page.route('**/api/capabilities',route=>route.fulfill({status:200,json:{background: { available: true }, recognition: { available: true }}}));
   await page.route('**/api/recognition',route=>route.fulfill({status:200,json:{ok:true,data:{candidate:{candidateId:'8f68ab7e-2c2b-4ed5-a705-e88fd76ddbc3',name:'模型上衣',category:'top',color:'白',warmth:'unknown',material:'棉',styleTags:['日常'],warnings:[]}}}}));
   await page.goto('/wardrobe');await page.getByRole('button',{name:'＋ 添加衣物'}).click();
   const png=await page.evaluate(()=>{const canvas=document.createElement('canvas');canvas.width=8;canvas.height=8;return canvas.toDataURL('image/png').split(',')[1];});
@@ -230,7 +232,7 @@ test('模拟识别候选可修改材质并确认后保存',async({page})=>{
 test('切换模式会取消在途识别，晚返回候选不会写入衣橱',async({page})=>{
   let started!:()=>void,release!:()=>void;
   const seen=new Promise<void>(resolve=>{started=resolve;});const gate=new Promise<void>(resolve=>{release=resolve;});
-  await page.route('**/api/capabilities',route=>route.fulfill({status:200,json:{recognition:{available:true}}}));
+  await page.route('**/api/capabilities',route=>route.fulfill({status:200,json:{background: { available: true }, recognition: { available: true }}}));
   await page.route('**/api/recognition',async route=>{started();await gate;await route.fulfill({status:200,json:{ok:true,data:{candidate:{candidateId:'8f68ab7e-2c2b-4ed5-a705-e88fd76ddbc3',name:'晚到候选',category:'top',color:'白',warmth:'unknown',styleTags:[],warnings:[]}}}}).catch(()=>{});});
   await page.goto('/wardrobe');await page.getByRole('button',{name:'＋ 添加衣物'}).click();
   const png=await page.evaluate(()=>{const canvas=document.createElement('canvas');canvas.width=8;canvas.height=8;return canvas.toDataURL('image/png').split(',')[1];});

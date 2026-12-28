@@ -21,9 +21,17 @@ import type {
   FeedbackDraft
 } from '@/modules/session';
 
-import { AIRecommendationClientError } from '../ai-client';
-import { getByokConfig, subscribeByok } from '@/shared/infrastructure/byok-openrouter';
+import { AIRecommendationClientError, type AIRecommendationConditions } from '../ai-client';
+import { RefreshCw, ArrowRight } from 'lucide-react';
+import Link from 'next/link';
+import { demoAssetUrl } from '@/modules/demo';
+import type { Garment } from '@/modules/wardrobe';
+import { DecisionActions } from '@/modules/wear-log/ui';
+import { beijingDate } from '@/shared/domain/beijing-date';
+import { ChoiceError, missingPieces } from '../choices';
+import { fixedForResult, MissingSupport, SelectionEditor, SelectionSummary } from './selection-editor';
 import { WeatherPanel } from '@/modules/weather/ui/weather-panel';
+import { RotationControl } from '@/modules/wear-log/rotation-ui';
 import { ConditionsPanel } from './conditions-panel';
 import { OutfitFlatLay } from './outfit-flat-lay';
 import { OutfitGarmentList } from './outfit-garment-list';
@@ -97,15 +105,17 @@ const OPERATION_LABELS: Record<PageOperation, string> = {
 };
 
 export function RecommendationsPage() {
-  const { mode } = useMode();
-  const staticPages = process.env.NEXT_PUBLIC_RUNTIME_TARGET === 'pages';
-  const [byokActive, setByokActive] = useState(false);
-  useEffect(() => {
-    if (!staticPages) return;
-    const sync = () => setByokActive(Boolean(getByokConfig()));
-    sync();
-    return subscribeByok(sync);
-  }, [staticPages]);
+  const { mode, engine } = useMode();
+  const [presetNote,setPresetNote] = useState('');
+  const [items,setItems] = useState<Garment[]>([]);
+  const resultRef = useRef<HTMLDivElement>(null);
+  const showResult = () => {
+    if (window.matchMedia('(max-width:760px)').matches) {
+      requestAnimationFrame(() => resultRef.current?.scrollIntoView({
+        block:'start', behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
+      }));
+    }
+  };
   const sharedWeather = useSharedWeather();
 
   const services = useMemo(
@@ -130,8 +140,12 @@ export function RecommendationsPage() {
     useState<PageOperation | null>(null);
 
   const [error, setError] = useState('');
+  useEffect(() => {
+    if (error && resultRef.current && resultRef.current.getBoundingClientRect().top < 0) showResult();
+  }, [error]);
   const [operationStartedAt, setOperationStartedAt] = useState(0);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [gap,setGap] = useState<AIRecommendationConditions>();
   const [requestId, setRequestId] = useState('');
 
   const [swappingGarmentId, setSwappingGarmentId] =
@@ -154,8 +168,10 @@ export function RecommendationsPage() {
   const operationLock =
     useRef<OperationTask | null>(null);
 
+  const feedbackVersion = useRef<FeedbackDraft | null>(null);
   const settingsRef = useRef<SettingsDraft | undefined>(undefined);
 
+  const savedSettings = useRef<{ draft: SettingsDraft } | undefined>(undefined);
   const settingsSaveQueue =
     useRef<Promise<void>>(Promise.resolve());
 
@@ -174,78 +190,72 @@ export function RecommendationsPage() {
   const controlsDisabled =
     !initialized || !sharedWeather.ready || sharedWeather.savingCity || busy || modalOpen;
 
+  useEffect(() => {
+    let active = true;
+    const refresh = () => {
+      void services.wardrobe.candidates().then(list => { if (active) setItems(list); })
+        .catch(() => { if (active) setError('无法刷新可用单品，请重试。'); });
+    };
+    const channel = typeof BroadcastChannel === 'undefined' ? undefined : new BroadcastChannel('wearwise-' + mode);
+    if (channel) channel.onmessage = refresh;
+    window.addEventListener('focus', refresh);
+    return () => { active = false; channel?.close(); window.removeEventListener('focus',refresh); };
+  },[mode,services]);
+
   // 修改条件：立即更新 UI，并顺序保存。
   const updateSettings = useCallback(
-    (next: SettingsDraft) => {
+    (next: SettingsDraft, reference?: { id:string; blob:Blob }) => {
       const version = lifecycle.current;
 
+      const saved = savedSettings.current;
+      if (!saved) return Promise.resolve();
+      if (gap) { setGap(undefined); setError(''); }
       settingsRef.current = next;
+      setPresetNote('');
       setSettings(next);
 
       const save = settingsSaveQueue.current
         .catch(() => undefined)
-        .then(() =>
-          services.session.saveSettingsDraft(next)
-        );
+        .then(async () => {
+          await services.session.saveSettingsDraft(next, saved.draft, reference);
+          saved.draft = next;
+        });
 
       settingsSaveQueue.current = save;
 
-      void save.catch(() => {
+      void save.catch((cause) => {
         if (
           mounted.current &&
           lifecycle.current === version
         ) {
-          setError('推荐条件保存失败，请重试。');
+          if (reference && settingsRef.current?.preference.imageIds.includes(reference.id)) {
+            const draft = settingsRef.current;
+            const cleaned = { ...draft, preference:{...draft.preference, imageIds:draft.preference.imageIds.filter(i => i !== reference.id)} };
+            settingsRef.current = cleaned;
+            setSettings(cleaned);
+          }
+          setError(cause instanceof Error ? cause.message : '推荐条件保存失败，请重试。');
         }
       });
 
       return save;
     },
-    [services]
+    [services,gap]
   );
 
-  // 上传本次喜好参考图。
+  // 参考图和草稿一起提交。当前标签页读到的是最后一次成功保存的版本。
   const addPreferenceImage = useCallback(
     async (file: File) => {
-      const version = lifecycle.current;
-      const previous = settingsRef.current;
-
-      if (!previous?.preference.enabled) return;
-
-      if (previous.preference.imageIds.length >= 6) {
-        throw new Error('最多上传 6 张参考图。');
-      }
-
-      const id =
-        await services.session.addReferenceImage(file);
-
-      if (
-        !mounted.current ||
-        lifecycle.current !== version
-      ) {
-        return;
-      }
-
       const latest = settingsRef.current;
-
       if (!latest?.preference.enabled) return;
-
-      if (latest.preference.imageIds.length >= 6) {
-        throw new Error('最多上传 6 张参考图。');
-      }
-
+      if (latest.preference.imageIds.length >= 6) throw new Error('最多上传 6 张参考图。');
+      const id = crypto.randomUUID();
       await updateSettings({
         ...latest,
-        preference: {
-          ...latest.preference,
-          imageIds: [
-            ...latest.preference.imageIds,
-            id
-          ]
-        }
-      });
+        preference: { ...latest.preference, imageIds:[...latest.preference.imageIds,id] }
+      }, { id, blob:file });
     },
-    [services, updateSettings]
+    [updateSettings]
   );
 
   // 删除本次喜好参考图。
@@ -270,7 +280,10 @@ export function RecommendationsPage() {
 
   // 读取真实衣物图片。
   const loadImage = useCallback(
-    (id: string) => services.wardrobe.image(id),
+    async (id: string) => {
+      if (settingsRef.current?.preference.imageIds.includes(id)) await settingsSaveQueue.current.catch(() => undefined);
+      return services.wardrobe.image(id);
+    },
     [services]
   );
 
@@ -281,7 +294,7 @@ export function RecommendationsPage() {
 
       signal?.throwIfAborted();
 
-      const view = await services.session.readRound();
+      const [view, candidates] = await Promise.all([services.session.readRound(), services.wardrobe.candidates()]);
 
       signal?.throwIfAborted();
 
@@ -289,7 +302,9 @@ export function RecommendationsPage() {
         mounted.current &&
         lifecycle.current === version
       ) {
+        feedbackVersion.current = view.feedbackDraft ?? null;
         setRoundView(view);
+        setItems(candidates);
         setGarmentStatus(undefined);
       }
 
@@ -335,6 +350,7 @@ export function RecommendationsPage() {
     setGarmentStatus(undefined);
 
     settingsRef.current = undefined;
+    savedSettings.current = undefined;
     settingsSaveQueue.current = Promise.resolve();
 
     const isActive = () =>
@@ -345,10 +361,12 @@ export function RecommendationsPage() {
       try {
         const [
           draft,
-          view
+          view,
+          candidates
         ] = await Promise.all([
           services.session.getSettingsDraft(),
-          services.session.readRound()
+          services.session.readRound(),
+          services.wardrobe.candidates()
         ]);
 
         if (!isActive()) return;
@@ -364,8 +382,11 @@ export function RecommendationsPage() {
         if (!isActive()) return;
 
         settingsRef.current = draft;
+        savedSettings.current = { draft };
 
         setSettings(draft);
+        setItems(candidates);
+        feedbackVersion.current = view.feedbackDraft ?? null;
         setRoundView(view);
 
         setGarmentStatus(status);
@@ -425,6 +446,7 @@ export function RecommendationsPage() {
     };
 
     operationLock.current = task;
+    setGap(undefined);
     setOperationStartedAt(performance.now());
     setElapsedSeconds(0);
     setRequestId('');
@@ -475,7 +497,13 @@ export function RecommendationsPage() {
   // 生成穿搭：只有提交成功才开始新一轮。
   const generate = async () => {
     if (!initialized || modalOpen) return;
+    setPresetNote('');
 
+    const draft = settingsRef.current;
+    const request = {
+      preference:draft?.preference.enabled ? draft.preference : undefined,
+      scene:draft?.scene.enabled ? draft.scene : undefined, selection:draft?.selection
+    };
     const task = beginOperation('generate');
 
     if (!task) return;
@@ -490,12 +518,15 @@ export function RecommendationsPage() {
 
       const result =
         await services.recommendationCore.generateNewRound({
-          signal: task.controller.signal
+          expectedDraft:settingsRef.current, expectedFeedback:feedbackVersion.current,
+          expectedCity:sharedWeather.city, expectedRevision:roundView.round?.revision ?? 0,
+          expectedEngine:engine, signal: task.controller.signal
         });
 
       if (!isCurrentOperation(task)) return;
 
       if (result.status !== 'committed') {
+        setGap(request);
         setError(result.message);
         return;
       }
@@ -505,12 +536,14 @@ export function RecommendationsPage() {
       setFeedbackSwapError('');
 
       await refreshCommitted(task);
+      showResult();
 
     } catch (e) {
       if (!isCurrentOperation(task)) return;
 
+      if ((e instanceof ChoiceError || e instanceof AIRecommendationClientError) && e.code === 'MISSING_PIECES') setGap(request);
       setError(e instanceof Error ? e.message : '生成失败，请重试。');
-      if (e instanceof AIRecommendationClientError && e.requestId) setRequestId(e.requestId);
+      if (e instanceof AIRecommendationClientError && e.requestId && e.status !== 422) setRequestId(e.requestId);
     } finally {
       endOperation(task);
     }
@@ -529,7 +562,8 @@ export function RecommendationsPage() {
     try {
       const result =
         await services.recommendationCore.swapOutfit({
-          signal: task.controller.signal
+          expectedResultId:roundView.current?.id ?? null,
+          expectedEngine:engine, signal: task.controller.signal
         });
 
       if (!isCurrentOperation(task)) return;
@@ -571,7 +605,7 @@ export function RecommendationsPage() {
       const result =
         await services.recommendationCore.swapItem(
           garmentId,
-          { signal: task.controller.signal }
+          { expectedEngine:engine, signal: task.controller.signal, expectedResultId:roundView.current?.id ?? null }
         );
 
       if (!isCurrentOperation(task)) return;
@@ -624,7 +658,8 @@ export function RecommendationsPage() {
     ) => {
       const version = lifecycle.current;
 
-      await services.session.saveFeedbackDraft(draft);
+      const next = await services.session.saveFeedbackDraft(draft,feedbackVersion.current);
+      feedbackVersion.current = next;
 
       if (
         mounted.current &&
@@ -632,10 +667,7 @@ export function RecommendationsPage() {
       ) {
         setRoundView(previous => ({
           ...previous,
-          feedbackDraft: {
-            ...draft,
-            updatedAt: new Date().toISOString()
-          }
+          feedbackDraft: next
         }));
       }
     },
@@ -670,6 +702,7 @@ export function RecommendationsPage() {
     try {
       const savedRound =
         await services.session.saveFeedback({
+          expectedDraft:feedbackVersion.current,
           expectedRoundId: roundView.round.roundId,
           resultId: roundView.current.id,
           choice: input.choice,
@@ -715,7 +748,8 @@ export function RecommendationsPage() {
       throw new Error('当前操作尚未完成。');
     }
 
-    await services.session.clearFeedbackDraft();
+    await services.session.clearFeedbackDraft(feedbackVersion.current);
+    feedbackVersion.current = null;
 
     if (
       !mounted.current ||
@@ -746,7 +780,8 @@ export function RecommendationsPage() {
     try {
       const result =
         await services.recommendationCore.feedbackSwap({
-          signal: task.controller.signal
+          expectedResultId:roundView.current?.id ?? null,
+          expectedEngine:engine, signal: task.controller.signal
         });
 
       if (!isCurrentOperation(task)) return;
@@ -773,137 +808,121 @@ export function RecommendationsPage() {
     }
   };
 
-  // 一键应用典型演示场景：同步更新左侧四项条件草稿并立即生成穿搭。
+  // 快捷场景不改变记忆、天气授权。保留用户要求与已关闭的参考图，涉及图片或云端时只填草稿。
   const applyScenarioPreset = async (preset: ScenarioPreset) => {
     const base = settingsRef.current;
     if (!base || controlsDisabled) return;
-    await updateSettings({
+    const pref = base.preference;
+    const hasPictures = pref.imageIds.length > 0;
+    const previousPreset = pref.enabled && DEMO_SCENARIO_PRESETS.some(p =>
+      p.prefText === pref.text && JSON.stringify(p.styleTags) === JSON.stringify(pref.styleTags));
+    const preserve = hasPictures || (!previousPreset && (!!pref.text || !!pref.styleTags.length));
+    const next:SettingsDraft = {
       ...base,
-      memory: true,
-      weather: staticPages ? true : base.weather,
-      preference: {
-        ...base.preference,
-        enabled: true,
-        styleTags: [...preset.styleTags],
-        text: preset.prefText
-      },
-      scene: {
-        enabled: true,
-        selected: preset.scene,
-        custom: preset.customScene
-      },
-      updatedAt: new Date().toISOString()
-    });
-    await generate();
+      preference: preserve ? pref : { enabled:true, imageIds:[], styleTags:[...preset.styleTags], text:preset.prefText },
+      scene:{enabled:true, selected:preset.scene, custom:preset.customScene},
+      updatedAt:new Date().toISOString()
+    };
+    try {
+      await updateSettings(next);
+      if (settingsRef.current!==next || !mounted.current) return;
+      if (preserve || (engine!=='local' && engine!=='device')) {
+        const retained = preserve ? (pref.enabled?'已保留你的本次喜好。':'本次喜好仍然关闭。') : '';
+        setPresetNote('已选择「'+preset.label+'」。'+retained+'确认条件后点「生成穿搭」。');
+        return;
+      }
+      await generate();
+    } catch { /* 草稿保存失败已在 updateSettings 告知用户，保留现有搭配。 */ }
   };
 
   const current = roundView.current;
+  const applied = roundView.round?.applied;
+  const appliedConditions = {
+    selection:applied?.selection, preference:applied?.preference ?? undefined, scene:applied?.scene ?? undefined
+  };
+  const missing = missingPieces(items);
+  const inactivePreference = !!settings && !settings.preference.enabled &&
+    Boolean(settings.preference.text || settings.preference.imageIds.length || settings.preference.styleTags.length);
+  const pending = settings && applied && (
+    applied.memory !== settings.memory || !!applied.weather !== settings.weather ||
+    (applied.weather && applied.weather.city !== sharedWeather.city) ||
+    JSON.stringify(applied.selection) !== JSON.stringify(settings.selection) ||
+    (settings.preference.enabled ? settings.preference.text.trim() : '') !== (applied.preference?.text ?? '') ||
+    JSON.stringify(settings.preference.enabled ? settings.preference.imageIds : []) !== JSON.stringify(applied.preference?.imageIds ?? []) ||
+    JSON.stringify(settings.preference.enabled ? settings.preference.styleTags : []) !== JSON.stringify(applied.preference?.styleTags ?? []) ||
+    (settings.scene.enabled ? settings.scene.selected : null) !== (applied.scene?.selected ?? null) ||
+    (settings.scene.enabled ? settings.scene.custom.trim() : '') !== (applied.scene?.custom ?? '')
+  );
 
   return (
     <>
-      <div className="page-heading">
-        <div>
-          <span className="section-kicker">
-            OUTFITS FOR YOU
-          </span>
-
-          <h1>
-            穿搭推荐
-            <span className="heading-dot">.</span>
-          </h1>
-
-          <p>
-            从自己的衣橱中找到适合当下的搭配。
-          </p>
+      <div className="page-heading ww-recommend-title">
+        <div><span className="section-kicker">OUTFITS FOR YOU</span>
+          <h1>穿搭推荐<span className="heading-dot">.</span></h1>
         </div>
+        <div><h2>天气参考</h2><WeatherPanel/></div>
       </div>
 
-      <div
-        className="recommend-layout"
-        data-settings-loaded={settings !== undefined}
-      >
-        <aside className="recommend-side">
-
-          <div className="panel">
-            <h2>天气参考</h2>
-
-            <WeatherPanel/>
-
-            <p>
-              生成时将根据已保存的城市获取天气。
-            </p>
-          </div>
-
-          <div className="panel">
-            {!settings ? (
-              <p>正在恢复设置…</p>
-            ) : (
-              <ConditionsPanel
-                settings={settings}
-                onChange={updateSettings}
-                onAddImage={addPreferenceImage}
-                onRemoveImage={removePreferenceImage}
-                loadImage={loadImage}
-              />
-            )}
-          </div>
+      <div className="ww-recommend" data-settings-loaded={settings !== undefined}>
+        <aside className="ww-compose" id="compose">
+          {settings ? <>
+            <label className="ww-quick">本次穿搭要求
+              <textarea value={settings.preference.enabled ? settings.preference.text : ''} maxLength={500}
+                disabled={controlsDisabled}
+                readOnly={inactivePreference}
+                placeholder={inactivePreference ? '这些要求已关闭。点下方按钮恢复。' : '例如，今天要汇报，不想穿小白鞋'}
+                onChange={event => void updateSettings({ ...settings,
+                  preference:{ ...settings.preference, enabled:true, text:event.target.value }})}/>
+            </label>
+            {inactivePreference && <button type="button" className="ww-link" disabled={controlsDisabled}
+              onClick={() => void updateSettings({...settings,preference:{...settings.preference,enabled:true}})}>
+              开启已保留的本次喜好{settings.preference.imageIds.length > 0 && '（含 ' + settings.preference.imageIds.length + ' 张图）'}
+            </button>}
+            <a className="ww-link ww-advanced-link" href="#more-conditions">更多条件</a>
+            <SelectionEditor items={items} load={loadImage} selection={settings.selection} disabled={controlsDisabled}
+              conditions={{ preference:settings.preference.enabled ? settings.preference : undefined, scene:settings.scene.enabled ? settings.scene : undefined }}
+              change={selection => void updateSettings({ ...settings, selection })}/>
+            <button type="button" className="ww-primary ww-generate" disabled={controlsDisabled} onClick={() => void generate()}>
+              {operation === 'generate' ? '正在生成…' : '生成穿搭'}<ArrowRight size={16}/>
+            </button>
+            {presetNote && <p role="status" className="ww-caption">{presetNote}</p>}
+            {pending && <p className="ww-warning">条件有修改，生成后生效。换一套仍沿用当前条件。</p>}
+            {(engine === 'cloud' || engine === 'byok') && <p className="ww-caption">生成会将候选单品和已开启的条件发给云端模型。</p>}
+            {mode === 'demo' && <div className="ww-presets" aria-label="一键体验典型穿搭场景">
+              <span>试试这些场景</span>
+              <div>{DEMO_SCENARIO_PRESETS.map(preset =>
+                <button key={preset.id} type="button" title={preset.summary} disabled={controlsDisabled}
+                  onClick={() => void applyScenarioPreset(preset)}>{preset.label}</button>)}</div>
+            </div>}
+          </> : <p>正在恢复设置…</p>}
         </aside>
-
-        <div className="outfit-panel">
-          <h2>为你推荐</h2>
-
-          <p>
-            根据已经应用的条件和当前可用衣物生成搭配。
-          </p>
-
-          {staticPages && <p className="pages-engine-note">{byokActive ? '当前使用你配置的 OpenRouter 云端模型进行搭配。' : '免 Key 在线体验模式 · 12 件实拍白底胶囊衣橱已就绪，支持四项隔离条件、单件冻结替换与三源记忆。'}</p>}
-          {mode === 'demo' && !staticPages && <p>使用示例衣橱时，可关闭推荐条件里的天气开关后生成。</p>}
-
-          {(staticPages || mode === 'demo') && settings && (
-            <div className="scenario-presets" aria-label="一键体验典型穿搭场景">
-              <span className="scenario-presets-label">一键代入典型场景：</span>
-              <div className="scenario-presets-row">
-                {DEMO_SCENARIO_PRESETS.map(preset => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    className="scenario-chip"
-                    disabled={controlsDisabled}
-                    onClick={() => void applyScenarioPreset(preset)}
-                  >
-                    <strong>{preset.label}</strong>
-                    <small>{preset.summary}</small>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          <button
-            type="button"
-            className="primary-link"
-            disabled={controlsDisabled}
-            onClick={() => void generate()}
-          >
-            {operation === 'generate'
-              ? '正在生成…'
-              : '生成穿搭'}
-          </button>
-
+        <aside className="ww-advanced" id="more-conditions">
+          {settings && <RotationControl services={services} disabled={controlsDisabled} memory={settings.memory} compact/>}
+          {settings && <ConditionsPanel settings={settings} onChange={updateSettings} onAddImage={addPreferenceImage}
+            onRemoveImage={removePreferenceImage} loadImage={loadImage}/>}
+          <a className="ww-link ww-mobile-only" href="#compose">返回生成穿搭 ↑</a>
+        </aside>
+        <div ref={resultRef} className="outfit-panel ww-results">
           {error && (
             <div role="alert">
               <p>{error}</p>
+              {gap && <MissingSupport wardrobe={services.wardrobe} conditions={gap}/>}
               {requestId && <small>请求编号 {requestId}</small>}
             </div>
           )}
 
           {!current && !busy && (
-            <div className="outfit-empty">
+            <div className={'outfit-empty'+(mode==='demo'?' editorial-empty':'')}>
+              {mode==='demo' && <img src={demoAssetUrl('refs/16_look_business.jpg')} alt="示例衣橱的通勤穿搭"/>}
+              <div>
               <h3>还没有穿搭推荐</h3>
 
               <p>
-                设置好推荐条件后，点击生成穿搭。
+                {missing ? '还缺可用的' + missing + '。' : '写下想穿什么，或直接从衣橱生成一套。'}
+                {missing && <Link href="/wardrobe" className="ww-link">去衣橱补充 <ArrowRight size={14}/></Link>}
               </p>
+              {mode==='demo' && <Link href="/journal#autumn" className="ww-link">从秋季西装开始 <ArrowRight size={14}/></Link>}
+              </div>
             </div>
           )}
 
@@ -915,54 +934,38 @@ export function RecommendationsPage() {
           )}
 
           {current && (
-            <article className="panel">
-              <div className="outfit-heading">
-                <div>
-                  <h3>当前穿搭</h3>
-
-                  <button
-                    type="button"
-                    className="secondary-button"
-                    disabled={controlsDisabled}
-                    onClick={() => void swapOutfit()}
-                  >
-                    {operation === 'swap-outfit'
-                      ? '正在调整…'
-                      : '换一套'}
-                  </button>
-
-                  <p>
-                    {current.createdAt
-                      ? new Date(
-                          current.createdAt
-                        ).toLocaleString('zh-CN')
-                      : ''}
-                  </p>
-                </div>
+            <article className="ww-result">
+              <div className="ww-detail-heading">
+                <h3>当前穿搭</h3>
+                <small>{beijingDate(current.createdAt)} · {current.basis.knowledgeVersion?.startsWith('local-') ? '免 Key 推荐' : current.basis.knowledgeVersion ? '云端推荐' : '已保存'}</small>
               </div>
-
-              <OutfitFlatLay
-                result={current}
-                load={loadImage}
-              />
-
+              {applied && <SelectionSummary items={items} conditions={appliedConditions}/>}
+              <div className="ww-canvas"><OutfitFlatLay result={current} load={loadImage}/></div>
+              <DecisionActions current={current} results={roundView.results} services={services} items={items} disabled={controlsDisabled}>
+                <button type="button" className="ww-secondary" disabled={controlsDisabled} onClick={() => void swapOutfit()}>
+                  <RefreshCw size={16}/>{operation === 'swap-outfit' ? '正在调整…' : '换一套'}
+                </button>
+              </DecisionActions>
               <OutfitGarmentList
                 result={current}
                 load={loadImage}
+                fixed={fixedForResult(current.snapshots,appliedConditions)}
                 onSwapItem={swapItem}
                 disabled={controlsDisabled}
                 swappingGarmentId={swappingGarmentId}
               />
 
-              <h3>搭配理由</h3>
+              <div className="ww-result-reason"><h3>搭配理由</h3>
               <p>{current.reason}</p>
 
               <h3>生成依据</h3>
 
               <p>
-                {current.basis.label ||
-                  '未使用额外条件'}
+                {current.basis.label || '未使用额外条件'}
+                {current.basis.weather?.source === 'example' && ' · 示例天气'}
               </p>
+              {applied?.preference?.text && <p>{applied.preference.text}</p>}
+              </div>
 
               {garmentStatus?.deleted.length ? (
                 <p role="status">

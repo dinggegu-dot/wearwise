@@ -33,6 +33,13 @@ jobs:
         run: npm run build
       - name: Verify Chrome installation
         run: google-chrome --version
+      - name: Cache verified CLIP vision model
+        uses: actions/cache@v4
+        with:
+          path: public/models/clip/vision-q8.onnx
+          key: clip-q8-583fd1110a514667812fee7d684952aaf82a99b959760c8d7dca7e0ab9839299
+      - name: Fetch and verify CLIP
+        run: bash scripts/fetch-clip.sh
       - name: Cache verified BiRefNet model
         uses: actions/cache@v4
         with:
@@ -43,6 +50,6 @@ jobs:
       - name: Chrome end-to-end tests
         run: npm run test:e2e
       - name: Verify GitHub Pages export and static behavior
-        run: npm run build:pages && bash scripts/install-birefnet-model.sh --verify out/models/birefnet/model_fp16.onnx && npm run test:e2e:pages
+        run: npm run build:pages && bash scripts/install-birefnet-model.sh --verify out/models/birefnet/model_fp16.onnx && bash scripts/fetch-clip.sh --verify out/models/clip/vision-q8.onnx && npm run test:e2e:pages
       - name: Chrome development mode regression
         run: npm run test:e2e:dev

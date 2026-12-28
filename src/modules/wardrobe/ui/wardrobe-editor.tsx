@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { createServices, Mode } from '@/composition';
+import { useMode } from '@/composition/mode-provider';
 import { illustration } from '@/composition';
 import { DEMO_RAW_GARMENT_SAMPLES, createDemoFile, demoAssetUrl, findDemoRawSample, type DemoRawGarmentSample } from '@/modules/demo';
 import type { Category, Garment } from '..';
@@ -8,6 +9,9 @@ import { removeBackgroundOnline } from '@/modules/media/openrouter-background-cl
 import { blankDraft, checkedDraft, draftFromGarment, type WardrobeDraft } from '../draft';
 import { UploadTasks } from '../upload-tasks';
 import { BlobImage, Modal, SavedImage, TagSummary, WardrobeFields, type EditDraft } from './wardrobe-fields';
+import { useLocalStudy, studyPieces, studyUrl } from '@/modules/demo/local-study';
+import { GarmentCamera } from './garment-camera';
+import { recognizeOnDevice } from '@/modules/recognition/local-clip';
 import { UploadPanel } from './upload-panel';
 
 type Services = ReturnType<typeof createServices>;
@@ -35,21 +39,27 @@ async function prepareDemoRawSample(
 }
 
 function useQueue(services: Services, mode: Mode, item?: Garment) {
-  const online = mode === 'real' && !IS_STATIC_PAGES;
-  const allowDemoRaw = mode === 'demo' || IS_STATIC_PAGES;
+  const { backgroundOnline, recognitionOnline } = useMode();
+  // 弹窗打开时确定处理方式。请求途中能力变化，也不能让说明与实际上传位置不一致。
+  const [{ online, recognition }] = useState(() => ({
+    online: mode === 'real' && !IS_STATIC_PAGES && backgroundOnline,
+    recognition: mode === 'real' && !IS_STATIC_PAGES && recognitionOnline
+  }));
+  const allowDemoRaw = mode === 'demo';
   const [queue] = useState(() => new UploadTasks({
-    requireTarget: online,
+    requireTarget: online || recognition,
+    sample:file=>allowDemoRaw && !!findDemoRawSample(file),
     prepare: (file, signal, validated, crop) => {
       const sample = allowDemoRaw ? findDemoRawSample(file) : undefined;
       if (sample) return prepareDemoRawSample(sample, file, signal, validated);
       return prepareImage(file, signal, validated, online ? removeBackgroundOnline : undefined, crop);
     },
-    canRecognize: online
+    canRecognize: recognition
       ? () => true
       : allowDemoRaw
         ? file => Boolean(findDemoRawSample(file))
         : undefined,
-    recognize: online
+    recognize: recognition
       ? (blob, signal) => services.recognition.recognize(blob, signal)
       : allowDemoRaw
         ? async (_blob, signal, file) => {
@@ -65,15 +75,21 @@ function useQueue(services: Services, mode: Mode, item?: Garment) {
   }));
   useEffect(() => { queue.activate(); return () => queue.dispose(); }, [queue]);
   const tasks = useSyncExternalStore(queue.subscribe, queue.snapshot, queue.snapshot);
-  return { queue, tasks };
+  const processing = online && recognition ? '云端白底与识别' : online ? '云端白底，手动确认资料' :
+    recognition ? '本机白底，云端识别' : '本机处理，手动确认资料';
+  return { queue, tasks, processing, paid: online || recognition };
 }
-const hint = '支持 JPG、PNG、WebP，每张不超过 10 MB；原图仅用于本次处理，保存后保留白底图与确认信息。';
+const hint = '支持 JPG、PNG、WebP，每张不超过 10 MB。原图仅用于本次处理，入库只留白底图和确认后的资料。';
 export function WardrobeEditor({ services, mode, category, item, onClose, onSaved, setLocked }: EditorProps) {
-  const { queue, tasks } = useQueue(services, mode, item);
+  const { queue, tasks, processing, paid } = useQueue(services, mode, item);
   const task = tasks[0];
   const photoInput = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState<WardrobeDraft>(() => item ? draftFromGarment(item) : blankDraft(category));
   const touched = useRef(new Set<keyof WardrobeDraft>());
+  const manualDraft = useRef(draft);
+  const sampleRequest = useRef<AbortController | undefined>(undefined);
+  const [loadingSampleId, setLoadingSampleId] = useState('');
+  useEffect(()=>()=>sampleRequest.current?.abort(),[]);
   const [busy, setBusy] = useState(false), busyRef = useRef(false);
   const [error, setError] = useState(''); const requestId = useRef(crypto.randomUUID());
   const loadImage = useRef((id: string) => services.wardrobe.image(id)).current;
@@ -81,36 +97,73 @@ export function WardrobeEditor({ services, mode, category, item, onClose, onSave
   const current = task?.draft ?? draft;
   const edit: EditDraft = (key, value) => {
     touched.current.add(key);
-    if (task) queue.edit(task.id, key, value); else setDraft(prev => ({ ...prev, [key]: value }));
+    if (task) queue.edit(task.id, key, value);
+    else {
+      manualDraft.current = { ...manualDraft.current, [key]:value };
+      setDraft(manualDraft.current);
+    }
     setError('');
   };
-  const choose = (file?: File) => {
-    if (!file) return;
-    setError('');
+  const automatic = useRef<File|undefined>(undefined);
+  useEffect(()=>{
+    if (task && task.status==='ready' && task.file && automatic.current===task.file && task.white) {
+      automatic.current=undefined;
+      void queue.assist(task.id,'device',recognizeOnDevice);
+    }
+  },[queue,tasks,task]);
+  const cancelSample = () => {
+    sampleRequest.current?.abort();
+    sampleRequest.current=undefined;
+    setLoadingSampleId('');
+  };
+  const discardPhoto = () => {
+    if (!task || busyRef.current) return;
+    cancelSample();
+    automatic.current=undefined;
+    const kept=queue.discardPhoto(task.id);
+    if (!kept) return;
+    touched.current=kept.touched;
+    manualDraft.current=kept.draft;
+    setDraft(kept.draft); setError('');
+  };
+  const choose = (file?: File, auto=false) => {
+    if (!file || busyRef.current) return;
+    cancelSample(); setError('');
     try {
-      if (task) queue.replace(task.id, file);
-      else { const id = queue.add([file], category)[0]; queue.seed(id, current, touched.current); }
+      automatic.current = auto ? file : undefined;
+      const active = queue.snapshot()[0];
+      if (active) queue.replace(active.id, file);
+      else {
+        const id = queue.add([file], category)[0];
+        if (id) queue.seed(id,manualDraft.current,touched.current);
+      }
     } catch (error) { setError(error instanceof Error ? error.message : '无法选择图片。'); }
   };
-  const [loadingSampleId, setLoadingSampleId] = useState<string>('');
-  const tryRawSample = async (sample: DemoRawGarmentSample) => {
-    if (busy || loadingSampleId) return;
-    setLoadingSampleId(sample.id); setError('');
+  const study = useLocalStudy();
+  const loadSample = async (id:string, sample?:DemoRawGarmentSample) => {
+    if (busyRef.current || sampleRequest.current || (!sample && (!study || paid))) return;
+    const request=new AbortController();
+    sampleRequest.current=request;
+    setLoadingSampleId(id); setError('');
     try {
-      const response = await fetch(demoAssetUrl(sample.rawPath));
-      if (!response.ok) throw new Error('示例实拍照片加载失败，请重试。');
-      const blob = await response.blob();
-      const file = createDemoFile(sample, blob);
-      choose(file);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '示例实拍照片加载失败。');
+      const response = await fetch(sample?demoAssetUrl(sample.rawPath):studyUrl(id),{
+        signal:request.signal, credentials:'omit'
+      });
+      if (!response.ok) throw new Error();
+      const blob=await response.blob();
+      if (request.signal.aborted || sampleRequest.current!==request) return;
+      // 对照图和相机照片走相同处理流程，模型不知道商品标签。
+      if (sample) choose(createDemoFile(sample,blob));
+      else choose(new File([blob],'catalog.jpg',{type:blob.type}),true);
+    } catch {
+      if (!request.signal.aborted) setError('示例照片加载失败，请重试。');
     } finally {
-      setLoadingSampleId('');
+      if (sampleRequest.current===request) cancelSample();
     }
   };
-  const showRawSamples = !item && (mode === 'demo' || IS_STATIC_PAGES);
+  const showRawSamples = !item && !task && mode === 'demo';
   const save = async (event: React.FormEvent) => {
-    event.preventDefault(); if (busyRef.current) return;
+    event.preventDefault(); if (busyRef.current || sampleRequest.current) return;
     busyRef.current = true; setBusy(true); setLocked(true); setError('');
     try {
       if (task) { if (await queue.saveSelected([task.id]) === 0) return; }
@@ -126,19 +179,29 @@ export function WardrobeEditor({ services, mode, category, item, onClose, onSave
   return <Modal title={item ? '编辑衣物' : '添加衣物'} onClose={onClose} busy={busy} wide>
     <form className="garment-editor" onSubmit={save} aria-describedby={error || task?.saveError ? 'wardrobe-form-error' : undefined}>
       <div className="editor-photo-side">
-        {task && <UploadPanel task={task} queue={queue} disabled={busy}/>}
-        {!task && item && <><SavedImage imageId={item.imageId} load={loadImage} alt="已保存的衣物照片"/><p className="muted">原始照片未保存；如需重新处理白底图，请重新选择照片。</p></>}
+        {loadingSampleId && <p role="status">正在载入示例照片…</p>}
+        {task && !loadingSampleId && <UploadPanel task={task} queue={queue} disabled={busy}/>}
+        {!task && item && <><SavedImage imageId={item.imageId} load={loadImage} alt="已保存的衣物照片"/><p className="muted">原始照片未保存，重新处理白底图时请再选择照片。</p></>}
         <button type="button" className={task || item ? 'photo-picker' : 'photo-empty'} disabled={busy}
           onClick={() => photoInput.current?.click()}>
           {task || item ? '更换图片' : <><span aria-hidden="true">＋</span><b>选择衣物照片（可选）</b></>}
         </button>
+        <GarmentCamera disabled={busy || !!loadingSampleId} cloud={paid} onUse={file=>choose(file,!paid)}/>
         <input ref={photoInput} hidden aria-label="衣物照片（可选）" type="file" disabled={busy} accept="image/jpeg,image/png,image/webp"
           onChange={event => { choose(event.target.files?.[0]); event.target.value = ''; }}/>
+        {showRawSamples && study && !paid && <details className="study-samples">
+          <summary>试用 Double RL 男装原片 · 仅本机</summary>
+          <p>点击单品可实测白底处理和本机图文识别。请核对结果后再保存。</p>
+          <div>{studyPieces.map(([id,name])=><button type="button" key={id}
+            disabled={busy||!!loadingSampleId} onClick={()=>void loadSample(id)}>
+            <img alt="" src={studyUrl(id)}/>{name}
+          </button>)}</div>
+        </details>}
         {showRawSamples && (
           <div className="raw-sample-strip" aria-label="试玩真实场景原照白底入库">
             <div className="raw-sample-head">
-              <strong>免备图试玩 · 真实实拍原照 → 白底识别</strong>
-              <span>点击任意生活原照，立即对比白底抠图与 AI 结构化判断说明</span>
+              <strong>用示例照片试一试</strong>
+              <span>示例会载入预先处理的白底图和标签，也可以用本机模型重新识别。</span>
             </div>
             <div className="raw-sample-grid">
               {DEMO_RAW_GARMENT_SAMPLES.map(sample => (
@@ -147,7 +210,7 @@ export function WardrobeEditor({ services, mode, category, item, onClose, onSave
                   type="button"
                   className="raw-sample-card"
                   disabled={busy || Boolean(loadingSampleId)}
-                  onClick={() => void tryRawSample(sample)}
+                  onClick={() => void loadSample(sample.id,sample)}
                 >
                   <img src={demoAssetUrl(sample.rawPath)} alt={sample.label} />
                   <span>
@@ -160,20 +223,22 @@ export function WardrobeEditor({ services, mode, category, item, onClose, onSave
           </div>
         )}
         <p className="muted upload-hint">{hint}</p>
-        {mode === 'real' && process.env.NEXT_PUBLIC_RUNTIME_TARGET !== 'pages' && <p className="muted upload-hint">上传照片会通过 OpenRouter 进行云端白底与识别，通常每张涉及两次付费请求。</p>}
-        {task && item && <button type="button" className="secondary-button" disabled={busy} onClick={() => { setDraft(task.draft); queue.remove(task.id); }}>放弃新图片，保留原有白底图</button>}
+        <p className="muted upload-hint">{processing}。{paid && '使用 OpenRouter 可能产生费用。'}</p>
+        {task && <button type="button" className="secondary-button" disabled={busy} onClick={discardPhoto}>{item ? '放弃新图片，保留原有白底图' : '移除图片，保留手填内容'}</button>}
       </div>
-      <WardrobeFields draft={current} edit={edit} disabled={busy}/>
+      <div className="ww-entry-fields">
+        <WardrobeFields draft={current} edit={edit} disabled={busy} quickAdd={!item && !task && !loadingSampleId}/>
+      </div>
       <div className="editor-footer">
         {(error || task?.saveError) && <p id="wardrobe-form-error" className="inline-error" role="alert">{error || task?.saveError}</p>}
-        <p className="muted">请检查图片及全部资料后确认保存。</p><div className="wardrobe-actions"><button type="button" disabled={busy} onClick={onClose}>取消</button><button className="r5-primary" type="submit" disabled={busy || (!!task && task.status !== 'ready')}>{busy ? '保存中…' : '确认保存'}</button></div>
+        <p className="muted">请检查图片及全部资料后确认保存。</p><div className="wardrobe-actions"><button type="button" disabled={busy} onClick={onClose}>取消</button><button className="r5-primary" type="submit" disabled={busy || !!loadingSampleId || (!!task && task.status !== 'ready')}>{busy ? '保存中…' : '确认保存'}</button></div>
       </div>
     </form>
   </Modal>;
 }
 const statusLabels = { 'awaiting-target': '待确认目标衣物', queued: '等待处理', processing: '处理中', ready: '处理成功', failed: '处理失败', saving: '保存中', saved: '已加入衣橱' };
 export function BatchEditor({ services, mode, category, onClose, onSaved, setLocked }: Omit<EditorProps, 'item'>) {
-  const { queue, tasks } = useQueue(services, mode);
+  const { queue, tasks, processing, paid } = useQueue(services, mode);
   const [active, setActive] = useState<string>(), [viewOnly, setViewOnly] = useState(false);
   const [busy, setBusy] = useState(false), busyRef = useRef(false);
   const [error, setError] = useState('');
@@ -194,7 +259,7 @@ export function BatchEditor({ services, mode, category, onClose, onSaved, setLoc
       const files = Array.from(event.target.files ?? []); event.target.value = ''; if (!files.length) return;
       try { queue.add(files, category); setError(''); } catch (error) { setError(error instanceof Error ? error.message : '无法选择图片。'); }
     }}/></label>
-    <p className="muted upload-hint">{hint}{mode === 'real' && process.env.NEXT_PUBLIC_RUNTIME_TARGET !== 'pages' ? ' 每张会进行云端白底与识别，可能产生费用；请逐件核对后保存。' : ' 当前使用本机白底与手动确认资料。'}</p>
+    <p className="muted upload-hint">{hint}{processing}。{paid && '批量确认后将发送每张照片的整幅压缩图或框选区域至 OpenRouter，可能产生费用。'}</p>
     {error && <p role="alert" className="inline-error">{error}</p>}
     {!tasks.length && <div className="batch-empty">选择照片，开始整理这一批衣物。</div>}
     {waiting.length > 1 && <button type="button" className="secondary-button" disabled={busy} onClick={() => {
@@ -202,7 +267,7 @@ export function BatchEditor({ services, mode, category, onClose, onSaved, setLoc
     }}>待处理原图均为单件，开始处理</button>}
     <div className="batch-list">{tasks.map(task => <article className="batch-row" key={task.id} data-task-id={task.id}>
       <BlobImage blob={task.white?.blob ?? task.file} alt={`${task.draft.name || task.filename}预览`}/>
-      <div className="batch-info"><h3>{task.draft.name || task.filename}</h3><p className={task.status === 'failed' ? 'inline-error' : 'success-text'} role="status">{statusLabels[task.status]}</p>
+      <div className="batch-info"><h3>{task.draft.name || task.filename}</h3><p className={task.status === 'failed' ? 'inline-error' : 'success-text'} role="status">{task.status==='ready' && task.recognitionError ? '白底已完成，请手动核对' : statusLabels[task.status]}</p>
         {task.status === 'processing' && <small>{task.preparing ? '白底处理中' : '正在识别资料'}…</small>}
         {task.imageError && <p className="inline-error">{task.imageError}</p>}{task.recognitionError && <p className="inline-error">{task.recognitionError}</p>}{task.saveError && <p className="inline-error" role="alert">{task.saveError}</p>}
       </div>

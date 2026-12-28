@@ -1,3 +1,5 @@
+import { dayPrefix, daySchema, confirmedEntries } from '@/modules/wear-log';
+import { nextWearRevision, type WearEntry } from '@/modules/wear-log/analysis';
 import Dexie, { type Table, type Transaction } from 'dexie';
 import { garmentSchema, UNCERTAIN, type Garment, type GarmentPatch, type Media, type Pause, type WardrobeRepository, type MediaRepository } from '@/modules/wardrobe';
 import type { Feedback, FeedbackChoice, FeedbackRepository } from '@/modules/feedback';
@@ -6,7 +8,7 @@ import type { Inspiration } from '@/modules/inspiration';
 import type { Preference } from '@/modules/preferences';
 import type { OutfitResult } from '@/modules/session/schema';
 import { illustration, type DemoSeedPayload } from '@/modules/demo';
-import { DexieUnitOfWork } from '@/shared/infrastructure/unit-of-work';
+import { DexieUnitOfWork, isDemoDatabase } from '@/shared/infrastructure/unit-of-work';
 import { beijingDate, beijingMidnight } from '@/shared/domain/beijing-date';
 import { MAX_NOTE_LENGTH, MAX_OTHER_NOTES, MAX_TAGS, mapTag, resolveTags } from '@/shared/domain/tags';
 import { stateKeys } from '@/modules/session/schema';
@@ -18,6 +20,7 @@ export interface StateRecord { key: string; value: unknown }
  * v1 衣物/图片/旧反馈/旧推荐；v2 增加 meta、推荐批次与修订号；
  * v3（第 2 轮）衣物增加版型/描述/暂停/软删除，去掉上传原图；新增灵感、长期偏好、搭配结果与推荐过程状态。
  * v4（标签投票）衣物风格改为固定词表 + “其他”说明，新增场景标签；推荐页本次喜好增加风格标签，本次场景分为固定选项与自填。
+ * v5 从原始日记派生按单品、日期的实穿索引。计划和跳过不入索引，原快照原样保留。
  */
 export class WearWiseDatabase extends Dexie {
   garments!: Table<Garment, string>;
@@ -29,6 +32,7 @@ export class WearWiseDatabase extends Dexie {
   preferences!: Table<Preference, string>;
   results!: Table<OutfitResult, string>;
   state!: Table<StateRecord, string>;
+  wearEntries!: Table<WearEntry,[string,string]>;
   constructor(name: string) {
     super(name);
     this.version(1).stores({ garments: 'id, category', media: 'id', feedback: 'outfitId', outfits: 'id, createdAt' });
@@ -44,6 +48,21 @@ export class WearWiseDatabase extends Dexie {
       garments: 'id, category', media: 'id', feedback: 'outfitId', outfits: 'id, batchId, createdAt', meta: 'key',
       inspirations: 'id, createdAt', preferences: 'id, group', results: 'id, surface, roundId', state: 'key'
     }).upgrade(migrateToV4);
+    this.version(5).stores({ wearEntries: '[garmentId+date], date, garmentId' }).upgrade(async tx => {
+      const rows = await tx.table('state').where('key').startsWith(dayPrefix).toArray();
+      const entries:WearEntry[] = [];
+      for (const row of rows) {
+        const parsed = daySchema.safeParse(row.value);
+        if (parsed.success && row.key === dayPrefix + parsed.data.date) {
+          entries.push(...confirmedEntries(parsed.data));
+        } else {
+          // 留存原始值及原键，避免一个损坏的日记阻断全库读取和备份。
+          await tx.table('state').add({key:'wear.quarantine.'+crypto.randomUUID(),value:row});
+          await tx.table('state').delete(row.key);
+        }
+      }
+      await tx.table('wearEntries').bulkAdd(entries);
+    });
   }
 }
 
@@ -133,21 +152,41 @@ async function migrateToV4(tx: Transaction) {
   // 搭配快照（新旧结果、永久反馈）只用于展示：标签保留当时原文，缺少的场景字段由读取时按空补齐，不在此改写。
 }
 
-/** 检查图片是否仍被任何衣物（含已删除）、旧/新搭配快照、永久反馈、灵感或推荐设置引用。须在包含这些表的事务内调用。 */
-export async function imageInUse(db: WearWiseDatabase, id: string) {
-  if (await db.garments.filter(g => g.imageId === id).count()) return true;
-  if (await db.inspirations.filter(i => i.imageId === id).count()) return true;
-  if (await db.outfits.filter(o => 'garmentSnapshots' in o && o.garmentSnapshots.some(s => s.imageId === id)).count()) return true;
-  if (await db.results.filter(r => r.snapshots.some(s => s.imageId === id)).count()) return true;
-  if (await db.preferences.filter(p => !!p.feedback?.outfit.snapshots.some(s => s.imageId === id)).count()) return true;
-  for (const record of await db.state.toArray()) if (referencesImageId(record.value, id)) return true;
-  return false;
+/** 清理旧轮次时，一批图片只扫描一次引用。须在 imageTables 事务内执行。 */
+async function checkImageReferences(db: WearWiseDatabase, ids: Iterable<string>, removeUnused: boolean) {
+  const unused = new Set(ids);
+  if (unused.size) for (const g of await db.garments.toArray()) unused.delete(g.imageId);
+  if (unused.size) for (const i of await db.inspirations.toArray()) unused.delete(i.imageId);
+  if (unused.size) for (const o of await db.outfits.toArray()) {
+    if ('garmentSnapshots' in o) for (const s of o.garmentSnapshots) unused.delete(s.imageId);
+  }
+  if (unused.size) for (const r of await db.results.toArray()) {
+    for (const s of r.snapshots) unused.delete(s.imageId);
+  }
+  if (unused.size) for (const p of await db.preferences.toArray()) {
+    for (const s of p.feedback?.outfit.snapshots ?? []) unused.delete(s.imageId);
+  }
+  if (unused.size) for (const record of await db.state.toArray()) {
+    if (record.key.startsWith(dayPrefix) || record.key.startsWith('wear.quarantine.')) {
+      const raw = record.key.startsWith(dayPrefix) ? record.value : (record.value as StateRecord)?.value;
+      const day = raw as Partial<import('@/modules/wear-log').WearDay> | undefined;
+      if (Array.isArray(day?.choice?.snapshots)) for (const item of day.choice.snapshots) unused.delete(item?.imageId);
+      if (day?.change?.to) unused.delete(day.change.to.imageId);
+      continue;
+    }
+    const value = record.value as { imageIds?: unknown; preference?: { imageIds?: unknown } | null; applied?: { preference?: { imageIds?: unknown } | null } };
+    for (const list of [value?.imageIds, value?.preference?.imageIds, value?.applied?.preference?.imageIds]) {
+      if (Array.isArray(list)) for (const id of list) unused.delete(id);
+    }
+  }
+  if (removeUnused && unused.size) await db.media.bulkDelete([...unused]);
+  return unused.size === 0;
 }
-function referencesImageId(value: unknown, id: string): boolean {
-  if (!value || typeof value !== 'object') return false;
-  const v = value as { imageIds?: unknown; preference?: { imageIds?: unknown } | null; applied?: { preference?: { imageIds?: unknown } | null } };
-  const lists = [v.imageIds, v.preference?.imageIds, v.applied?.preference?.imageIds];
-  return lists.some(list => Array.isArray(list) && list.includes(id));
+export function imageInUse(db: WearWiseDatabase, id: string) {
+  return checkImageReferences(db,[id],false);
+}
+export function releaseImages(db: WearWiseDatabase, ids: Iterable<string>) {
+  return checkImageReferences(db,ids,true);
 }
 export const imageTables = (db: WearWiseDatabase) => [db.garments, db.media, db.inspirations, db.outfits, db.results, db.preferences, db.state];
 
@@ -259,18 +298,44 @@ export class DexieRecommendationStore implements RecommendationStore {
   }
   getFeedback(outfitId: string) { return this.db.feedback.get(outfitId); }
 }
-export const DEMO_SEED_VERSION = 2;
+export const DEMO_SEED_VERSION = 3;
 
 export class DexieDemoStore {
   private readonly uow: DexieUnitOfWork;
   constructor(private readonly db: WearWiseDatabase) { this.uow = new DexieUnitOfWork(db); }
+  async ready() {
+    if (!isDemoDatabase(this.db.name)) throw new Error('仅可初始化示例衣橱');
+    const [version,assets] = await this.db.meta.bulkGet(['demoSeedVersion','demoAssetsVersion']);
+    return version?.value===DEMO_SEED_VERSION && assets?.value===DEMO_SEED_VERSION;
+  }
   async seed(payload: DemoSeedPayload | { garment: Garment; media: Media }[], reset: boolean) {
     const normalized: DemoSeedPayload = Array.isArray(payload) ? { garments: payload } : payload;
+    const complete = normalized.garments.length>0 &&
+      [...normalized.garments,...(normalized.inspirations??[])].every(({media})=>media.blob.type==='image/jpeg');
     await this.uow.write('demo', async tx => {
       if (tx.mode !== 'demo') throw new Error('仅可初始化示例衣橱');
       const oldRevision = Number((await tx.meta.get('wardrobeRevision'))?.value ?? 0);
       const currentVersion = Number((await tx.meta.get('demoSeedVersion'))?.value ?? 0);
+      // v2 已有全套单品，保留用户改名、暂停、删除、手动添加和原有日历。
+      // 既有演示库不回填虚构历史，重置后才能看到完整样例。
+      if (!reset && currentVersion < DEMO_SEED_VERSION && (currentVersion > 0 || oldRevision > 0 ||
+          (await Promise.all([this.db.garments,this.db.state,this.db.inspirations,this.db.preferences,this.db.results,
+            this.db.media,this.db.feedback,this.db.outfits].map(t=>t.count()))).some(n=>n>0))) {
+        const existing = await tx.garments.list();
+        const additions = currentVersion === 1 ? normalized.garments : [];
+        for (const {garment,media} of additions) {
+          if (existing.some(g=>g.name===garment.name && g.category===garment.category)) continue;
+          await tx.media.add(media);
+          await tx.garments.add(garment);
+        }
+        await tx.meta.put({key:'wardrobeRevision',value:oldRevision+1});
+        await tx.meta.put({key:'demoSeedVersion',value:DEMO_SEED_VERSION});
+        await tx.meta.remove('activeBatch');
+        return;
+      }
       if (!reset && currentVersion === DEMO_SEED_VERSION) {
+        // 素材就绪标记与修复同一事务提交，部分下载或失败回滚后下次仍会修复。
+        if (complete) await tx.meta.put({key:'demoAssetsVersion',value:DEMO_SEED_VERSION});
         // 保留媒体 ID，避免重建示例库导致用户数据和历史搭配丢失。
         const candidates: { id: string; fresh: Blob; fallback: Blob }[] = [];
         const [garments, inspirations] = await Promise.all([tx.garments.list(), this.db.inspirations.toArray()]);
@@ -307,7 +372,7 @@ export class DexieDemoStore {
         return;
       }
       if (!reset && currentVersion > DEMO_SEED_VERSION) throw new Error('示例衣橱版本较新，请刷新页面。');
-      // 仅在重置或旧版升级时重建。
+      // 仅在重置或首次初始化时建立示例库。
       await tx.garments.clear();
       await tx.media.clear();
       await tx.outfits.clear();
@@ -327,8 +392,13 @@ export class DexieDemoStore {
         homeResult: normalized.homeResult,
         homeState: normalized.homeState
       });
+      const days = (normalized.history ?? []).map(day => daySchema.parse(day));
+      await this.db.state.bulkAdd(days.map(value => ({key:dayPrefix+value.date,value})));
+      await this.db.wearEntries.bulkAdd(days.flatMap(confirmedEntries));
+      await this.db.state.put(nextWearRevision());
       await tx.meta.put({ key: 'wardrobeRevision', value: oldRevision + 1 });
       await tx.meta.put({ key: 'demoSeedVersion', value: DEMO_SEED_VERSION });
+      if (complete) await tx.meta.put({key:'demoAssetsVersion',value:DEMO_SEED_VERSION});
       await tx.meta.remove('activeBatch');
     });
   }

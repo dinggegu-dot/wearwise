@@ -9,7 +9,7 @@ const opened: WearWiseDatabase[]=[];
 function setup() {const db=new WearWiseDatabase(`wearwise-test-demo-${crypto.randomUUID()}`);opened.push(db);return {db,demo:new DemoService(new DexieDemoStore(db))};}
 afterEach(async()=>{vi.unstubAllGlobals();for(const db of opened.splice(0))await db.delete();});
 describe('示例数据库',()=>{
- it('并发初始化一次写入十二件实拍衣物与完整三源记忆，重置递增版本并拒绝旧快照',async()=>{
+ it('并发初始化一次写入十二件衣物与完整三源记忆，重置递增版本并拒绝旧快照',async()=>{
   const {db,demo}=setup(); await Promise.all([demo.seed(),demo.seed()]);
   expect(await db.garments.count()).toBe(12);
   expect(await db.media.count()).toBe(13); // 12 件衣橱单品 + 1 条预置实拍穿搭灵感
@@ -36,18 +36,33 @@ describe('示例数据库',()=>{
   await expect(demo.seed(true)).rejects.toThrow('故障注入');
   expect((await db.garments.toArray()).map(g=>g.id).sort()).toEqual(ids);expect(await db.media.count()).toBe(13);
  });
- it('旧版 v1 示例库自动无损升级至 v2 实拍胶囊衣橱',async()=>{
+ it('旧版 v1 示例库自动无损升级至 v3 四季胶囊衣橱',async()=>{
   const {db,demo}=setup();
   await db.meta.put({ key: 'demoSeedVersion', value: 1 });
   await db.meta.put({ key: 'wardrobeRevision', value: 1 });
   await demo.seed(false);
   expect(await db.garments.count()).toBe(12);
-  expect((await db.meta.get('demoSeedVersion'))?.value).toBe(2);
+  expect((await db.meta.get('demoSeedVersion'))?.value).toBe(3);
  });
  it('禁止在真实库调用重置',async()=>{const db=new WearWiseDatabase(`wearwise-test-real-${crypto.randomUUID()}`);opened.push(db);await expect(new DemoService(new DexieDemoStore(db)).seed(true)).rejects.toThrow('仅可初始化示例衣橱');});
 });
 
 describe('示例素材恢复', () => {
+  it('首次素材齐备后重开不重复请求，重置仍加载素材',async()=>{
+    const {db,demo}=setup();
+    vi.stubGlobal('window',{});
+    const network = vi.fn(async()=>new Response(new Blob(['demo'],{type:'image/jpeg'})));
+    vi.stubGlobal('fetch',network);
+    await demo.seed();
+    expect(network).toHaveBeenCalledTimes(13);
+    const existing=await db.garments.toCollection().primaryKeys();
+    await demo.seed();
+    expect(network).toHaveBeenCalledTimes(13);
+    expect(await db.garments.toCollection().primaryKeys()).toEqual(existing);
+    await demo.seed(true);
+    expect(network).toHaveBeenCalledTimes(26);
+    expect(await db.garments.toCollection().primaryKeys()).not.toEqual(existing);
+  });
   it.each([1, 13])('首次失败 %i 张时，重试只修复内置线稿', async failures => {
     const { db, demo } = setup();
     let remaining = failures;

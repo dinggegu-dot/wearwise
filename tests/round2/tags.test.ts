@@ -146,7 +146,7 @@ describe('数据库 v3 → v4 迁移', () => {
     old.close();
 
     const db = new WearWiseDatabase(name); opened.push(db);
-    await db.open(); expect(db.verno).toBe(4);
+    await db.open(); expect(db.verno).toBe(5);
     const ctx = services(name);
     expect(await db.garments.count()).toBe(4);
     expect(await ctx.wardrobe.get('a')).toMatchObject({ styleTags: ['简约风', OTHER_TAG], styleOther: ['日常'], sceneTags: [], sceneOther: [] });
